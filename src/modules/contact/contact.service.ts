@@ -1,5 +1,6 @@
-import { HttpException, BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { HttpException, BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { EngineRegistry } from '../../engine/engine-registry.service';
+import { WorkerBridgeService } from '../worker/worker-bridge.service';
 import { createLogger } from '../../common/services/logger.service';
 import { Contact, IWhatsAppEngine } from '../../engine/interfaces/whatsapp-engine.interface';
 import { paginate, ListOptions } from '../../common/utils/paginate';
@@ -17,7 +18,10 @@ export class ContactService {
   /** The contact listing the pages of one walk share. Every addressbook or block write drops it. */
   private readonly listings = new ListingMemo<Contact>();
 
-  constructor(private readonly engines: EngineRegistry) {
+  constructor(
+    private readonly engines: EngineRegistry,
+    @Optional() private readonly workerBridge?: WorkerBridgeService,
+  ) {
     engines.onRetire(id => this.listings.drop(id));
   }
 
@@ -31,6 +35,9 @@ export class ContactService {
    * window the caller is about to take: a later page reuses the list its walk's first page read.
    */
   listContacts(sessionId: string, offset?: number) {
+    if (this.workerBridge?.isActive()) {
+      return this.listings.read(sessionId, offset, () => this.workerBridge!.getContacts(sessionId));
+    }
     // getEngine throws synchronously (keeps the "session not started" guard a sync 400).
     const engine = this.getEngine(sessionId);
     return this.listings.read(sessionId, offset, () => engine.getContacts());
@@ -67,6 +74,9 @@ export class ContactService {
     if (!digits) {
       throw new BadRequestException(`${number} names no phone number; pass one such as 628123456789`);
     }
+    if (this.workerBridge?.isActive()) {
+      return this.workerBridge.checkNumber(sessionId, digits);
+    }
     return this.getEngine(sessionId).getNumberId(digits);
   }
 
@@ -98,6 +108,9 @@ export class ContactService {
    */
   getContactLid(sessionId: string, number: string) {
     this.assertPhoneNumber(number);
+    if (this.workerBridge?.isActive()) {
+      return this.workerBridge.getContactLid(sessionId, number);
+    }
     return this.getEngine(sessionId).getContactLid(number);
   }
 
@@ -117,6 +130,9 @@ export class ContactService {
   }
 
   getProfilePicture(sessionId: string, contactId: string) {
+    if (this.workerBridge?.isActive()) {
+      return this.workerBridge.getProfilePicture(sessionId, contactId);
+    }
     return this.getEngine(sessionId).getProfilePicture(this.toAddressableId(contactId));
   }
 

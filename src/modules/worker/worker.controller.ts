@@ -35,6 +35,12 @@ const ALLOWED_COMMAND_TYPES = [
   'request_pairing_code',
   'send_text',
   'send_media',
+  'check_number',
+  'get_contact_lid',
+  'get_profile_picture',
+  'get_groups',
+  'get_chats',
+  'get_contacts',
 ] as const;
 
 export type WorkerCommandType = (typeof ALLOWED_COMMAND_TYPES)[number];

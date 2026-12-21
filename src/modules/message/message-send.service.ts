@@ -20,6 +20,7 @@ import {
 import { warmFind } from '../../database/off-thread-reads';
 import { SessionService, linkPreviewDefault } from '../session/session.service';
 import { MessageProjector } from '../session/message-projector.service';
+import { WorkerBridgeService } from '../worker/worker-bridge.service';
 import { EngineRegistry } from '../../engine/engine-registry.service';
 import { AlbumPartialSendError } from './album-partial-send.error';
 import {
@@ -312,6 +313,8 @@ export class MessageSendService {
     // sent while the quoted message's `message:received` hooks still run stores an empty quote.
     @Optional()
     private readonly messageProjector?: MessageProjector,
+    @Optional()
+    private readonly workerBridge?: WorkerBridgeService,
   ) {
     // Registered as the service is built, before the queue's first pass: what the last process kept comes back first.
     this.recovery = this.messageProjector?.recoveryQueue?.();
@@ -326,6 +329,14 @@ export class MessageSendService {
   }
 
   sendText(sessionId: string, dto: SendTextMessageDto): Promise<MessageResponseDto> {
+    if (this.workerBridge?.isActive()) {
+      return this.workerBridge.sendText(sessionId, {
+        to: dto.chatId,
+        text: dto.text,
+        mentions: dto.mentions,
+        quotedMessageId: dto.quotedMessageId,
+      });
+    }
     return this.sendTextInternal(sessionId, dto, this.isInitiatedDuringMessageSent());
   }
 
@@ -839,6 +850,20 @@ export class MessageSendService {
   }
 
   async sendImage(sessionId: string, dto: SendMediaMessageDto): Promise<MessageResponseDto> {
+    if (this.workerBridge?.isActive()) {
+      const base64 = stripBase64DataUri(dto.base64);
+      if (!dto.url && !base64) throw new BadRequestException('Either url or base64 is required');
+      return this.workerBridge.sendMedia(sessionId, {
+        to: dto.chatId,
+        mediaType: 'image',
+        url: base64 ? undefined : dto.url,
+        base64: base64 || undefined,
+        caption: dto.caption,
+        mimetype: dto.mimetype,
+        fileName: dto.filename,
+        quotedMessageId: dto.quotedMessageId,
+      });
+    }
     const {
       message,
       finalDto,
@@ -873,6 +898,20 @@ export class MessageSendService {
   }
 
   async sendVideo(sessionId: string, dto: SendMediaMessageDto): Promise<MessageResponseDto> {
+    if (this.workerBridge?.isActive()) {
+      const base64 = stripBase64DataUri(dto.base64);
+      if (!dto.url && !base64) throw new BadRequestException('Either url or base64 is required');
+      return this.workerBridge.sendMedia(sessionId, {
+        to: dto.chatId,
+        mediaType: 'video',
+        url: base64 ? undefined : dto.url,
+        base64: base64 || undefined,
+        caption: dto.caption,
+        mimetype: dto.mimetype,
+        fileName: dto.filename,
+        quotedMessageId: dto.quotedMessageId,
+      });
+    }
     const {
       message,
       finalDto,
@@ -907,6 +946,20 @@ export class MessageSendService {
   }
 
   async sendAudio(sessionId: string, dto: SendAudioMessageDto): Promise<MessageResponseDto> {
+    if (this.workerBridge?.isActive()) {
+      const base64 = stripBase64DataUri(dto.base64);
+      if (!dto.url && !base64) throw new BadRequestException('Either url or base64 is required');
+      return this.workerBridge.sendMedia(sessionId, {
+        to: dto.chatId,
+        mediaType: 'audio',
+        url: base64 ? undefined : dto.url,
+        base64: base64 || undefined,
+        mimetype: dto.mimetype || (dto.ptt ? 'audio/ogg; codecs=opus' : undefined),
+        fileName: dto.filename,
+        ptt: dto.ptt,
+        quotedMessageId: dto.quotedMessageId,
+      });
+    }
     // Label a PTT send 'voice' in the gate (not 'audio') so message:sending, message:failed, and the
     // persisted row all carry the same type for one outbound voice note — failSend and the saved row
     // already use `finalDto.ptt ? 'voice' : 'audio'`.
@@ -951,6 +1004,20 @@ export class MessageSendService {
   }
 
   async sendDocument(sessionId: string, dto: SendMediaMessageDto): Promise<MessageResponseDto> {
+    if (this.workerBridge?.isActive()) {
+      const base64 = stripBase64DataUri(dto.base64);
+      if (!dto.url && !base64) throw new BadRequestException('Either url or base64 is required');
+      return this.workerBridge.sendMedia(sessionId, {
+        to: dto.chatId,
+        mediaType: 'document',
+        url: base64 ? undefined : dto.url,
+        base64: base64 || undefined,
+        caption: dto.caption,
+        mimetype: dto.mimetype,
+        fileName: dto.filename,
+        quotedMessageId: dto.quotedMessageId,
+      });
+    }
     const {
       message,
       finalDto,

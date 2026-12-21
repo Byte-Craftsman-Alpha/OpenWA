@@ -18,6 +18,7 @@ import { warmFind } from '../../database/off-thread-reads';
 import { RecoveryQueue, isDatabaseUnavailable } from '../../common/utils/recovery-queue';
 import { RecoveryJournal } from '../../common/utils/recovery-journal';
 import { PluginLoaderService } from '../../core/plugins/plugin-loader.service';
+import { WorkerBridgeService } from '../worker/worker-bridge.service';
 import { WebhookService } from '../webhook/webhook.service';
 import {
   KeptChatPurge,
@@ -298,6 +299,8 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     // Settles once the boot restore of the plugins is over; what the journal kept of those deletions waits for it.
     @Optional()
     private readonly pluginLoader?: PluginLoaderService,
+    @Optional()
+    private readonly workerBridge?: WorkerBridgeService,
   ) {
     this.engineRegistry.onRetire(id => this.chatListings.drop(id));
     this.recovery = this.webhookService?.recoveryQueue?.();
@@ -2092,6 +2095,14 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     offset?: number,
   ): Promise<{ id: string; name: string; linkedParentJID?: string | null }[]> {
     await this.findOne(id); // Verify session exists
+    if (this.workerBridge?.isActive()) {
+      const groups = await this.engines.groupListings.read(id, offset, () => this.workerBridge!.getGroups(id));
+      return groups.map(g => ({
+        id: g.id,
+        name: g.name,
+        linkedParentJID: g.linkedParentJID,
+      }));
+    }
     const engine = this.requireEngine(id);
 
     const groups = await this.engines.groupListings.read(id, offset, () => engine.getGroups());
@@ -2111,6 +2122,9 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
    */
   async listChats(id: string, offset?: number): Promise<ChatSummary[]> {
     await this.findOne(id); // Verify session exists
+    if (this.workerBridge?.isActive()) {
+      return this.chatListings.read(id, offset, () => this.workerBridge!.getChats(id));
+    }
     const engine = this.requireEngine(id);
 
     // Most-recent first. Sorting before the cap means a capped response is the N newest chats (what

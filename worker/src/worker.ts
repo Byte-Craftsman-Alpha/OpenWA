@@ -250,10 +250,17 @@ let lastPollAt = new Date().toISOString();
 
 function normalizeJid(input: string): string {
   const trimmed = input.trim();
+  if (trimmed.toLowerCase().endsWith('@c.us')) {
+    return `${trimmed.slice(0, -5)}@s.whatsapp.net`;
+  }
   if (trimmed.includes('@')) return trimmed;
   const digits = trimmed.replace(/\D+/g, '');
   if (!digits) throw new Error(`Invalid recipient JID/phone: ${input}`);
   return `${digits}@s.whatsapp.net`;
+}
+
+function toNeutralJid(jid: string): string {
+  return jid.replace(/@s\.whatsapp\.net$/i, '@c.us');
 }
 
 function extractMessageText(msg: WAMessage): string {
@@ -648,6 +655,7 @@ async function executeCommand(cmd: CommandRow): Promise<Record<string, unknown>>
       if (!s || s.status !== 'ready') throw new Error(`Session ${sessionId} is not ready`);
       const sent = await s.sock.sendMessage(to, { text });
       const waMessageId = sent?.key?.id || randomUUID();
+      const timestamp = Math.floor(Date.now() / 1000);
       await persistMessageRow({
         sessionId,
         waMessageId,
@@ -657,11 +665,11 @@ async function executeCommand(cmd: CommandRow): Promise<Record<string, unknown>>
         body: text,
         type: 'text',
         direction: 'outgoing',
-        timestamp: Math.floor(Date.now() / 1000),
+        timestamp,
         status: 'sent',
       });
       await updateSessionRow(sessionId, { status: 'ready', lastActiveAt: new Date() });
-      return { id: waMessageId, to, status: 'sent' };
+      return { id: waMessageId, to: toNeutralJid(to), status: 'sent', timestamp };
     }
 
     case 'send_media': {
@@ -687,6 +695,7 @@ async function executeCommand(cmd: CommandRow): Promise<Record<string, unknown>>
 
       const sent = await s.sock.sendMessage(to, content as Parameters<WASocket['sendMessage']>[1]);
       const waMessageId = sent?.key?.id || randomUUID();
+      const timestamp = Math.floor(Date.now() / 1000);
       await persistMessageRow({
         sessionId,
         waMessageId,
@@ -696,10 +705,128 @@ async function executeCommand(cmd: CommandRow): Promise<Record<string, unknown>>
         body: caption || '',
         type: mediaType,
         direction: 'outgoing',
-        timestamp: Math.floor(Date.now() / 1000),
+        timestamp,
         status: 'sent',
       });
-      return { id: waMessageId, to, status: 'sent', mediaType };
+      await updateSessionRow(sessionId, { status: 'ready', lastActiveAt: new Date() });
+      return { id: waMessageId, to: toNeutralJid(to), status: 'sent', mediaType, timestamp };
+    }
+
+    case 'check_number': {
+      const sessionId = cmd.session_id || String(p.sessionId || '');
+      const raw = String(p.number || '').replace(/\D+/g, '');
+      if (!sessionId || !raw) throw new Error('sessionId and number are required');
+      const s = sessions.get(sessionId);
+      if (!s || s.status !== 'ready') throw new Error(`Session ${sessionId} is not ready`);
+      const results = await s.sock.onWhatsApp(raw);
+      const entry = Array.isArray(results) ? results[0] : undefined;
+      if (!entry || !entry.exists) {
+        return { exists: false, whatsappId: null, jid: null, lid: null };
+      }
+      const jid = String(entry.jid || '');
+      const lid = typeof entry.lid === 'string' && entry.lid ? entry.lid : null;
+      return { exists: true, whatsappId: toNeutralJid(jid), jid, lid };
+    }
+
+    case 'get_contact_lid': {
+      const sessionId = cmd.session_id || String(p.sessionId || '');
+      const raw = String(p.number || '').replace(/\D+/g, '');
+      if (!sessionId || !raw) throw new Error('sessionId and number are required');
+      const s = sessions.get(sessionId);
+      if (!s || s.status !== 'ready') throw new Error(`Session ${sessionId} is not ready`);
+      const results = await s.sock.onWhatsApp(raw);
+      const entry = Array.isArray(results) ? results[0] : undefined;
+      const lid = entry && typeof entry.lid === 'string' && entry.lid ? entry.lid : null;
+      return { lid };
+    }
+
+    case 'get_profile_picture': {
+      const sessionId = cmd.session_id || String(p.sessionId || '');
+      const contactId = String(p.contactId || '');
+      if (!sessionId || !contactId) throw new Error('sessionId and contactId are required');
+      const s = sessions.get(sessionId);
+      if (!s || s.status !== 'ready') throw new Error(`Session ${sessionId} is not ready`);
+      const jid = normalizeJid(contactId);
+      try {
+        const url = await s.sock.profilePictureUrl(jid, 'image');
+        return { url: url || null };
+      } catch {
+        return { url: null };
+      }
+    }
+
+    case 'get_groups': {
+      const sessionId = cmd.session_id || String(p.sessionId || '');
+      if (!sessionId) throw new Error('sessionId is required');
+      const s = sessions.get(sessionId);
+      if (!s || s.status !== 'ready') throw new Error(`Session ${sessionId} is not ready`);
+      const groupMap = await s.sock.groupFetchAllParticipating();
+      const groups = Object.values(groupMap || {}).map(g => ({
+        id: g.id,
+        name: g.subject || g.id,
+        participantsCount: Array.isArray(g.participants) ? g.participants.length : undefined,
+        linkedParentJID: (g as unknown as { linkedParent?: string | null }).linkedParent ?? null,
+      }));
+      return { groups };
+    }
+
+    case 'get_chats': {
+      const sessionId = cmd.session_id || String(p.sessionId || '');
+      if (!sessionId) throw new Error('sessionId is required');
+      const rows = await pool.query<{
+        chatId: string;
+        chatName: string | null;
+        body: string | null;
+        timestamp: string | number;
+        type: string | null;
+      }>(
+        `SELECT DISTINCT ON ("chatId") "chatId", "chatName", "body", "timestamp", "type"
+         FROM ${T_MESSAGES}
+         WHERE "sessionId" = $1
+         ORDER BY "chatId", "timestamp" DESC`,
+        [sessionId],
+      );
+      const chats = rows.rows
+        .map(r => {
+          const neutralId = toNeutralJid(r.chatId);
+          return {
+            id: neutralId,
+            name: r.chatName || neutralId.split('@')[0] || neutralId,
+            lastMessage: r.body || undefined,
+            lastMessageType: r.type || undefined,
+            timestamp: Number(r.timestamp) || 0,
+          };
+        })
+        .sort((a, b) => b.timestamp - a.timestamp);
+      return { chats };
+    }
+
+    case 'get_contacts': {
+      const sessionId = cmd.session_id || String(p.sessionId || '');
+      if (!sessionId) throw new Error('sessionId is required');
+      const rows = await pool.query<{ chatId: string; chatName: string | null }>(
+        `SELECT DISTINCT ON ("chatId") "chatId", "chatName"
+         FROM ${T_MESSAGES}
+         WHERE "sessionId" = $1
+           AND "chatId" NOT LIKE '%@g.us'
+           AND "chatId" NOT LIKE '%@newsletter'
+           AND "chatId" NOT LIKE '%@broadcast'
+         ORDER BY "chatId", "timestamp" DESC`,
+        [sessionId],
+      );
+      const contacts = rows.rows.map(r => {
+        const neutralId = toNeutralJid(r.chatId);
+        const number = neutralId.split('@')[0] || '';
+        return {
+          id: neutralId,
+          name: r.chatName || undefined,
+          pushName: r.chatName || undefined,
+          number: neutralId.endsWith('@c.us') ? number : '',
+          isMyContact: false,
+          isBlocked: false,
+        };
+      });
+      return { contacts };
     }
 
     default:
@@ -780,7 +907,7 @@ async function writeHeartbeat(): Promise<void> {
              "leaseExpiresAt" = NOW() + INTERVAL '2 minutes',
              "lastActiveAt" = NOW(),
              "updatedAt" = NOW()
-         WHERE "id" = ANY($2::uuid[])`,
+         WHERE "id" = ANY($2::text[])`,
         [WORKER_ID, activeIds],
       )
       .catch(err => logger.warn({ err: String(err) }, 'Could not renew session leases'));

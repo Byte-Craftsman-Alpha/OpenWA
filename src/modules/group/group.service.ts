@@ -1,5 +1,6 @@
-import { Injectable, BadRequestException, HttpException, HttpStatus, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException, HttpException, HttpStatus, NotFoundException, Optional } from '@nestjs/common';
 import { EngineRegistry } from '../../engine/engine-registry.service';
+import { WorkerBridgeService } from '../worker/worker-bridge.service';
 import { GroupMemberAddMode, IWhatsAppEngine, MediaInput } from '../../engine/interfaces/whatsapp-engine.interface';
 import { resolveMediaBody } from '../message/media-cap.util';
 import { clientFacingSsrfError } from '../../common/media/client-facing-ssrf-error';
@@ -45,6 +46,7 @@ export class GroupService {
   constructor(
     private readonly engines: EngineRegistry,
     private readonly pacing: SendPacingService,
+    @Optional() private readonly workerBridge?: WorkerBridgeService,
   ) {}
 
   private getEngine(sessionId: string): IWhatsAppEngine {
@@ -78,6 +80,9 @@ export class GroupService {
    * below that may change the list drops it, even when it fails, since its outcome may be unknown.
    */
   listGroups(sessionId: string, offset?: number) {
+    if (this.workerBridge?.isActive()) {
+      return this.engines.groupListings.read(sessionId, offset, () => this.workerBridge!.getGroups(sessionId));
+    }
     const engine = this.getEngine(sessionId);
     return this.engines.groupListings.read(sessionId, offset, () => engine.getGroups());
   }
