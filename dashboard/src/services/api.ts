@@ -2114,3 +2114,50 @@ export const statsApi = {
   getOverview: () => request<OverviewStats>('/stats/overview'),
   getMessages: (period: StatsPeriod) => request<MessageStats>(`/stats/messages?period=${enc(period)}`),
 };
+
+// =============================================================================
+// Worker Daemon Power & Quota API (mirrors src/modules/worker)
+// =============================================================================
+
+export interface WorkerPowerEvent {
+  id: string;
+  action: 'start' | 'stop';
+  source: 'schedule' | 'manual';
+  note: string | null;
+  createdAt: string;
+}
+
+export interface WorkerQuotaSnapshot {
+  dbConfigured: boolean;
+  tokenConfigured: boolean;
+  daemonName: string;
+  region: string;
+  currentState: 'running' | 'stopped' | 'standby' | 'unknown';
+  memoryGb: number;
+  monthlyQuotaHours: number;
+  dailyRoutineHours: number;
+  usedThisMonthHours: number;
+  remainingTotalHours: number;
+  remainingRoutineHours: number;
+  extraTestingHoursLeft: number;
+  extraTestingHoursOverrun: number;
+  monthStartUtc: string;
+  monthEndUtc: string;
+  schedule: {
+    enabled: boolean;
+    startIst: string;
+    stopIst: string;
+    timezone: string;
+    jitterMinutes: number;
+  };
+  recentEvents: WorkerPowerEvent[];
+}
+
+export const workerApi = {
+  getQuota: () => request<WorkerQuotaSnapshot>('/worker/quota'),
+  setPower: (action: 'start' | 'stop') =>
+    request<{ ok: boolean; count: number; action: 'start' | 'stop'; quota: WorkerQuotaSnapshot }>('/worker/power', {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+};

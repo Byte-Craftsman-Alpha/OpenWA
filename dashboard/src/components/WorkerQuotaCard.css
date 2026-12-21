@@ -1,0 +1,235 @@
+.worker-quota-card {
+  background: var(--bg-white);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 1.5rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.worker-quota-loading {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.worker-quota-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.worker-quota-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  flex-wrap: wrap;
+}
+
+.worker-quota-heading h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.worker-state-pill {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.25rem 0.6rem;
+  border-radius: 9999px;
+  background: var(--bg-light);
+  color: var(--text-muted);
+}
+
+.worker-state-pill.running {
+  background: rgba(37, 211, 102, 0.14);
+  color: var(--primary-text);
+}
+
+.worker-state-pill.stopped {
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--error-text);
+}
+
+.worker-state-pill.standby {
+  background: rgba(245, 158, 11, 0.14);
+  color: var(--text-primary);
+}
+
+.worker-quota-schedule {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.35rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.worker-quota-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.worker-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.worker-power-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 1rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.worker-power-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.worker-power-btn.is-off {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+.worker-power-btn.is-on {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.worker-quota-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+}
+
+.worker-quota-banner.warning {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: var(--text-primary);
+}
+
+.worker-quota-highlight {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-top: 1rem;
+}
+
+.worker-highlight-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.worker-highlight-value {
+  font-size: 1.75rem;
+  font-weight: 800;
+  color: var(--primary-text);
+  line-height: 1.15;
+  margin-top: 0.15rem;
+}
+
+.worker-highlight-value.overrun {
+  color: var(--error-text);
+}
+
+.worker-reset-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.15rem;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.worker-quota-bar {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  border-radius: 9999px;
+  background: var(--bg-light);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  margin-top: 0.75rem;
+}
+
+.worker-bar-used {
+  background: #2563eb;
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+.worker-bar-routine {
+  background: #f59e0b;
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+.worker-quota-legend {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-top: 0.65rem;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.worker-quota-legend .dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  margin-right: 0.35rem;
+}
+
+.worker-quota-legend .dot.used {
+  background: #2563eb;
+}
+
+.worker-quota-legend .dot.routine {
+  background: #f59e0b;
+}
+
+.worker-quota-legend .dot.buffer {
+  background: #16a34a;
+}
+
+.worker-total-rem {
+  margin-inline-start: auto;
+}
+
+@media (max-width: 640px) {
+  .worker-reset-info {
+    align-items: flex-start;
+  }
+
+  .worker-total-rem {
+    margin-inline-start: 0;
+  }
+}

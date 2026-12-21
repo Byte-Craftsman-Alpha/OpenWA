@@ -14,6 +14,7 @@ import {
   useStatsOverviewQuery,
 } from '../hooks/queries';
 import { PageHeader } from '../components/PageHeader';
+import { WorkerQuotaCard } from '../components/WorkerQuotaCard';
 import { isSessionStarted } from '../utils/sessionActions';
 import './Dashboard.css';
 import { formatLastActive, formatSessionStatus } from '../utils/sessionDisplay';
@@ -140,6 +141,8 @@ export function Dashboard() {
           </span>
         }
       />
+
+      {canWrite && <WorkerQuotaCard />}
 
       <div className="stats-grid">
         {statsCards.map(({ label, value, icon: Icon, detail }) => (
