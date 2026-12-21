@@ -4,8 +4,8 @@ import type { ClientRequest } from 'http';
 import type { Agent } from 'https';
 import type { Socket } from 'net';
 import * as qrcode from 'qrcode';
-import { HttpsProxyAgent } from 'https-proxy-agent';
-import { SocksProxyAgent } from 'socks-proxy-agent';
+import type { HttpsProxyAgent as HttpsProxyAgentType } from 'https-proxy-agent';
+import type { SocksProxyAgent as SocksProxyAgentType } from 'socks-proxy-agent';
 import { type Dispatcher } from 'undici';
 import type * as BaileysLib from '@whiskeysockets/baileys';
 import type { BaileysEventMap, CacheStore, Chat, WAMessage, WASocket } from '@whiskeysockets/baileys';
@@ -191,31 +191,41 @@ type UntypedEmitter = {
  * super.connect() runs synchronously, which is where the socket is opened; it is restored right after
  * so concurrent requests on the agent keep their own.
  */
-class AbortableHttpsProxyAgent extends HttpsProxyAgent<string> {
-  constructor(
-    proxyUrl: string,
-    private readonly connectTimeoutMs: number,
-  ) {
-    super(proxyUrl);
-  }
+function createAbortableHttpsProxyAgent(proxyUrl: string, connectTimeoutMs: number): Agent {
+  // Lazy-load so deployments without proxies never hit ERR_REQUIRE_ESM on serverless runtimes.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { HttpsProxyAgent } = require('https-proxy-agent') as {
+    HttpsProxyAgent: typeof HttpsProxyAgentType;
+  };
 
-  override async connect(req: ClientRequest, opts: Parameters<HttpsProxyAgent<string>['connect']>[1]): Promise<Socket> {
-    const controller = new AbortController();
-    const abort = (): void => controller.abort();
-    req.once('abort', abort);
-    const timer = setTimeout(abort, this.connectTimeoutMs);
-    timer.unref();
-    const connectOpts = this.connectOpts;
-    this.connectOpts = { ...connectOpts, signal: controller.signal };
-    const pending = super.connect(req, opts);
-    this.connectOpts = connectOpts;
-    try {
-      return await pending;
-    } finally {
-      clearTimeout(timer);
-      req.off('abort', abort);
+  class AbortableHttpsProxyAgent extends HttpsProxyAgent<string> {
+    constructor(url: string, private readonly timeoutMs: number) {
+      super(url);
+    }
+
+    override async connect(
+      req: ClientRequest,
+      opts: Parameters<HttpsProxyAgentType<string>['connect']>[1],
+    ): Promise<Socket> {
+      const controller = new AbortController();
+      const abort = (): void => controller.abort();
+      req.once('abort', abort);
+      const timer = setTimeout(abort, this.timeoutMs);
+      timer.unref();
+      const connectOpts = this.connectOpts;
+      this.connectOpts = { ...connectOpts, signal: controller.signal };
+      const pending = super.connect(req, opts);
+      this.connectOpts = connectOpts;
+      try {
+        return await pending;
+      } finally {
+        clearTimeout(timer);
+        req.off('abort', abort);
+      }
     }
   }
+
+  return new AbortableHttpsProxyAgent(proxyUrl, connectTimeoutMs);
 }
 
 /**
@@ -229,9 +239,13 @@ class AbortableHttpsProxyAgent extends HttpsProxyAgent<string> {
 export function createProxyAgent(proxyUrl: string, connectTimeoutMs = PROXY_CONNECT_TIMEOUT_MS): Agent {
   const { protocol } = new URL(proxyUrl);
   if (protocol === 'http:' || protocol === 'https:') {
-    return new AbortableHttpsProxyAgent(proxyUrl, connectTimeoutMs);
+    return createAbortableHttpsProxyAgent(proxyUrl, connectTimeoutMs);
   }
   if (protocol === 'socks4:' || protocol === 'socks5:') {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { SocksProxyAgent } = require('socks-proxy-agent') as {
+      SocksProxyAgent: typeof SocksProxyAgentType;
+    };
     const agent = new SocksProxyAgent(proxyUrl);
     // The library passes URL.hostname through, so an IPv6 literal keeps its brackets and fails as a
     // DNS lookup of "[::1]". Mutated in place: userId and password are non-enumerable on this object.
