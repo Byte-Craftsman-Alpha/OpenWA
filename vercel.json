@@ -1,8 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "PUPPETEER_SKIP_DOWNLOAD=true npm ci",
-  "buildCommand": "npm run build && npm run dashboard:build",
+  "installCommand": "OPENWA_SKIP_DASHBOARD_POSTINSTALL=1 PUPPETEER_SKIP_DOWNLOAD=true npm ci --include=dev",
+  "buildCommand": "npm run build && npm run dashboard:ci -- --include=dev && npm run dashboard:build",
   "outputDirectory": "dashboard/dist",
   "regions": ["iad1"],
   "functions": {
