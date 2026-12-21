@@ -81,6 +81,12 @@ function buildPoolConfig(): PoolConfig {
   };
 }
 
+const hasDbConfig = Boolean(
+  process.env.DATABASE_URL?.trim() ||
+    process.env.POSTGRES_URL?.trim() ||
+    process.env.SUPABASE_DB_URL?.trim() ||
+    process.env.DATABASE_HOST?.trim(),
+);
 const pool = new Pool(buildPoolConfig());
 let baileysPromise: Promise<typeof BaileysLib> | null = null;
 function loadBaileys(): Promise<typeof BaileysLib> {
@@ -784,6 +790,7 @@ const healthServer = http.createServer((req, res) => {
     res.end(
       JSON.stringify({
         ok: true,
+        mode: hasDbConfig ? 'active' : 'standby',
         workerId: WORKER_ID,
         activeSessions: sessions.size,
         uptimeSec: Math.round(process.uptime()),
@@ -812,9 +819,13 @@ async function shutdown(signal: string): Promise<void> {
     }
   }
   sessions.clear();
-  await writeHeartbeat().catch(() => undefined);
+  if (hasDbConfig) {
+    await writeHeartbeat().catch(() => undefined);
+  }
   await new Promise<void>(resolve => healthServer.close(() => resolve()));
-  await pool.end().catch(() => undefined);
+  if (hasDbConfig) {
+    await pool.end().catch(() => undefined);
+  }
   process.exit(0);
 }
 
@@ -823,8 +834,17 @@ process.on('SIGINT', () => void shutdown('SIGINT'));
 
 async function main(): Promise<void> {
   healthServer.listen(HEALTH_PORT, '0.0.0.0', () => {
-    logger.info({ port: HEALTH_PORT, workerId: WORKER_ID }, 'Worker liveness probe listening');
+    logger.info({ port: HEALTH_PORT, workerId: WORKER_ID, mode: hasDbConfig ? 'active' : 'standby' }, 'Worker liveness probe listening');
   });
+
+  if (!hasDbConfig) {
+    logger.warn('DATABASE_URL / DATABASE_HOST is not set; worker staying in standby mode until configured and redeployed.');
+    while (!shuttingDown) {
+      lastPollAt = new Date().toISOString();
+      await new Promise(resolve => setTimeout(resolve, HEARTBEAT_INTERVAL_MS));
+    }
+    return;
+  }
 
   await ensureTables();
   await writeHeartbeat();

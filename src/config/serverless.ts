@@ -159,6 +159,10 @@ export function applyPostgresUrlDefaults(env: NodeJS.ProcessEnv = process.env): 
     setIfBlank(env, 'BAILEYS_AUTH_DIR', defaultBaileysAuthDir(env));
     if (env.DATABASE_TYPE?.trim() === 'postgres') {
       setIfBlank(env, 'BAILEYS_AUTH_STORE', 'postgres');
+    } else {
+      // Fallback to writable /tmp SQLite paths if DATABASE_URL has not been attached yet.
+      setIfBlank(env, 'DATABASE_NAME', path.join(VERCEL_TMP_ROOT, 'data', 'openwa.sqlite'));
+      setIfBlank(env, 'MAIN_DATABASE_NAME', path.join(VERCEL_TMP_ROOT, 'data', 'main.sqlite'));
     }
     // Vercel terminates TLS and overwrites X-Forwarded-For from its edge; trust private/loopback
     // proxy hops when TRUSTED_PROXIES isn't explicitly restricted.

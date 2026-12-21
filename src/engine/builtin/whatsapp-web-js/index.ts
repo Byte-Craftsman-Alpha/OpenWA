@@ -5,7 +5,7 @@
 
 import { PluginContext, PluginType, IEnginePlugin } from '../../../core/plugins';
 import { IWhatsAppEngine } from '../../interfaces/whatsapp-engine.interface';
-import { WhatsAppWebJsAdapter } from '../../adapters/whatsapp-web-js.adapter';
+import type { WhatsAppWebJsAdapter as WhatsAppWebJsAdapterType } from '../../adapters/whatsapp-web-js.adapter';
 import { LidMappingStore } from '../../identity/lid-mapping-store.service';
 
 export class WhatsAppWebJsPlugin implements IEnginePlugin {
@@ -61,6 +61,12 @@ export class WhatsAppWebJsPlugin implements IEnginePlugin {
     const executablePath = puppeteer.executablePath;
     const protocolTimeoutMs = puppeteer.protocolTimeoutMs;
 
+    // Lazy-load the adapter so deployments running ENGINE_TYPE=baileys never require whatsapp-web.js
+    // or puppeteer@25 (ESM) at boot.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { WhatsAppWebJsAdapter } = require('../../adapters/whatsapp-web-js.adapter') as {
+      WhatsAppWebJsAdapter: typeof WhatsAppWebJsAdapterType;
+    };
     return new WhatsAppWebJsAdapter({
       sessionId,
       sessionDataPath,

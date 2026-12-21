@@ -19,7 +19,7 @@
     { "source": "/mcp/(.*)", "destination": "/api/index" },
     { "source": "/mcp", "destination": "/api/index" },
     { "source": "/assets/(.*)", "destination": "/assets/$1" },
-    { "source": "/((?!assets/|api/|socket\\.io/|mcp/|favicon\\.svg|favicon\\.ico|robots\\.txt).*)", "destination": "/api/index" }
+    { "source": "/((?!assets/|api/|socket\\.io/|mcp/|favicon\\.png|favicon\\.svg|favicon\\.ico|robots\\.txt|manifest\\.json|.*\\.(?:png|jpg|jpeg|svg|ico|webp|woff2?|css|js|map)$).*)", "destination": "/api/index" }
   ],
   "daemons": {
     "baileys-worker": {
