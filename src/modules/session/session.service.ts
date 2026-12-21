@@ -11,7 +11,6 @@ import {
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { randomUUID } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { isRemoteWorkerMode } from '../../config/serverless';
 import { PRUNE_PAUSE_MS_SQLITE, payloadRuns } from '../../common/utils/batched-prune';
@@ -432,7 +431,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       if (row && (row.status === 'completed' || row.status === 'failed')) {
         return row;
       }
-      await new Promise(resolve => setTimeout(resolve, 600));
+      await new Promise<void>(resolve => globalThis.setTimeout(resolve, 600));
     }
     return { status: 'pending' };
   }
