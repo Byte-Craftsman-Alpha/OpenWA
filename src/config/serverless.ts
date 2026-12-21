@@ -14,6 +14,18 @@ export function isVercel(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.VERCEL === '1';
 }
 
+/**
+ * True when this API process must delegate live WhatsApp sockets to the persistent background
+ * `baileys-worker` daemon via `openwa_worker_commands` instead of hosting sockets inside an
+ * ephemeral serverless Function (which scales to zero after idle timeout).
+ */
+export function isRemoteWorkerMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  const explicit = env.WORKER_MODE?.trim();
+  if (explicit === 'inline') return false;
+  if (explicit === 'remote') return env.DATABASE_TYPE?.trim() === 'postgres';
+  return isVercel(env) && env.DATABASE_TYPE?.trim() === 'postgres';
+}
+
 export function defaultDataDir(env: NodeJS.ProcessEnv = process.env): string {
   return isVercel(env) ? path.join(VERCEL_TMP_ROOT, 'data') : './data';
 }

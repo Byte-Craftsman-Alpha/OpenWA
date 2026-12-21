@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { createLogger } from '../../common/services/logger.service';
 import { resolveFeatureFlags } from '../../config/feature-flags';
+import { isRemoteWorkerMode } from '../../config/serverless';
 import { Session, SessionStatus } from '../session/entities/session.entity';
 import { SessionOwnershipService } from '../session/session-ownership.service';
 import { ShutdownService } from '../../common/services/shutdown.service';
@@ -116,6 +117,12 @@ export class SessionTakeoverService implements OnApplicationBootstrap, OnModuleD
   }
 
   onApplicationBootstrap(): void {
+    // Ephemeral serverless functions must not run takeover sweeps or adopt sessions away from the
+    // persistent background `baileys-worker` daemon.
+    if (isRemoteWorkerMode()) {
+      this.logger.log('Skipping takeover sweep in remote worker mode (daemon manages session ownership)');
+      return;
+    }
     // Deliberately NOT gated on auto-start any more. The sweep now has a second job that starts
     // nothing: correcting a status whose owner is gone. Nothing else revisits one, because the boot
     // reset skips a foreign claim that is still live and after a container recreate the previous

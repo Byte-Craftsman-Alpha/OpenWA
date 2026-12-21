@@ -11,7 +11,9 @@ import {
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { ConfigService } from '@nestjs/config';
+import { isRemoteWorkerMode } from '../../config/serverless';
 import { PRUNE_PAUSE_MS_SQLITE, payloadRuns } from '../../common/utils/batched-prune';
 import { warmFind } from '../../database/off-thread-reads';
 import { RecoveryQueue, isDatabaseUnavailable } from '../../common/utils/recovery-queue';
@@ -395,7 +397,53 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     }
   }
 
+  private workerSchema(): string {
+    const raw = process.env.POSTGRES_SCHEMA?.trim() || 'public';
+    return /^[a-z_][a-z0-9_]*$/.test(raw) ? raw : 'public';
+  }
+
+  private async enqueueWorkerCommand(
+    type: string,
+    sessionId: string,
+    payload: Record<string, unknown> = {},
+  ): Promise<string> {
+    const schema = this.workerSchema();
+    const id = randomUUID();
+    await this.sessionRepository.query(
+      `INSERT INTO "${schema}"."openwa_worker_commands" (id, session_id, type, payload, status)
+       VALUES ($1, $2, $3, $4::jsonb, 'pending')`,
+      [id, sessionId, type, JSON.stringify(payload)],
+    );
+    return id;
+  }
+
+  private async waitForWorkerCommand(
+    commandId: string,
+    timeoutMs = 15_000,
+  ): Promise<{ status: string; result?: Record<string, unknown> | null; error?: string | null }> {
+    const schema = this.workerSchema();
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const rows = (await this.sessionRepository.query(
+        `SELECT status, result, error FROM "${schema}"."openwa_worker_commands" WHERE id = $1`,
+        [commandId],
+      )) as Array<{ status: string; result?: Record<string, unknown> | null; error?: string | null }>;
+      const row = rows[0];
+      if (row && (row.status === 'completed' || row.status === 'failed')) {
+        return row;
+      }
+      await new Promise(resolve => setTimeout(resolve, 600));
+    }
+    return { status: 'pending' };
+  }
+
   onApplicationBootstrap(): void {
+    // In remote worker mode (Vercel Functions + background baileys-worker daemon), never run
+    // local watchdog probes or auto-start ephemeral WhatsApp sockets inside serverless functions.
+    if (isRemoteWorkerMode()) {
+      this.logger.log('Remote worker mode active: session lifecycle delegated to baileys-worker daemon');
+      return;
+    }
     // Start the liveness watchdog FIRST: it must run even when auto-start is disabled (sessions can
     // be started via the API at any time), so it can't sit behind the auto-start early-return below.
     // The watchdog owns the probe cadence and failure counting; a session it proves dead comes
@@ -1257,6 +1305,14 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     id: string,
     { explicit = false, relink = false }: { explicit?: boolean; relink?: boolean } = {},
   ): Promise<Session> {
+    if (isRemoteWorkerMode()) {
+      const session = await this.findOne(id);
+      if (session.status !== SessionStatus.READY) {
+        await this.sessionRepository.update(id, { status: SessionStatus.INITIALIZING });
+      }
+      await this.enqueueWorkerCommand('start_session', id, { relink, explicit });
+      return this.findOne(id);
+    }
     // Refused before the claim, the stop clear and the session:starting hook: none of them should run
     // for a start the exiting process will not keep.
     this.refuseIfShuttingDown();
@@ -1483,6 +1539,17 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
   }
 
   async stop(id: string): Promise<Session> {
+    if (isRemoteWorkerMode()) {
+      await this.findOne(id);
+      await this.sessionRepository.update(id, {
+        status: SessionStatus.DISCONNECTED,
+        nodeId: null,
+        claimedAt: null,
+        leaseExpiresAt: null,
+      });
+      await this.enqueueWorkerCommand('stop_session', id);
+      return this.findOne(id);
+    }
     // Synchronous stop-mark before the awaited fence — see delete() for why.
     const request = this.markStopping(id, 'stop');
     let session: Session;
@@ -1533,6 +1600,19 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
 
   /** See SessionEngineLifecycle.logout() for the full unlink/502 contract. */
   async logout(id: string): Promise<Session> {
+    if (isRemoteWorkerMode()) {
+      await this.findOne(id);
+      await this.sessionRepository.update(id, {
+        status: SessionStatus.DISCONNECTED,
+        phone: null,
+        pushName: null,
+        nodeId: null,
+        claimedAt: null,
+        leaseExpiresAt: null,
+      });
+      await this.enqueueWorkerCommand('logout_session', id);
+      return this.findOne(id);
+    }
     // A start still waiting on its claim yields to the logout rather than relaunching the session it just
     // took down. Not recorded as a stop: logout clears the phone, which keeps the session out of auto-start.
     let request: StopRequest | undefined;
@@ -1886,6 +1966,20 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
 
   async getQRCode(id: string): Promise<{ qrCode: string; status: SessionStatus }> {
     const session = await this.findOne(id);
+    if (isRemoteWorkerMode()) {
+      const lastQr =
+        session.config && typeof session.config.lastQr === 'string' ? session.config.lastQr.trim() : '';
+      if (lastQr) {
+        return { qrCode: lastQr, status: session.status };
+      }
+      if (session.status === SessionStatus.READY) {
+        throw new BadRequestException('Session is already authenticated, no QR code needed');
+      }
+      if (session.status === SessionStatus.DISCONNECTED || session.status === SessionStatus.CREATED) {
+        throw new BadRequestException('Session is not started. Call POST /sessions/:sessionId/start first.');
+      }
+      throw new BadRequestException('QR code is not ready yet. Please wait...');
+    }
     const engine = this.engines.require(
       id,
       () => new BadRequestException('Session is not started. Call POST /sessions/:sessionId/start first.'),
@@ -1922,6 +2016,21 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
    */
   async requestPairingCode(id: string, phoneNumber: string): Promise<{ pairingCode: string; status: SessionStatus }> {
     const session = await this.findOne(id);
+    if (isRemoteWorkerMode()) {
+      if (session.status === SessionStatus.READY) {
+        throw new BadRequestException('Session is already authenticated, no pairing needed');
+      }
+      const cmdId = await this.enqueueWorkerCommand('request_pairing_code', id, { phone: phoneNumber });
+      const res = await this.waitForWorkerCommand(cmdId, 15_000);
+      if (res.status === 'failed') {
+        throw new BadRequestException(res.error || 'Failed to request pairing code from worker');
+      }
+      const pairingCode = typeof res.result?.pairingCode === 'string' ? res.result.pairingCode : '';
+      if (!pairingCode) {
+        throw new BadRequestException('Pairing code is still being generated by worker. Please retry in a few seconds.');
+      }
+      return { pairingCode, status: session.status };
+    }
     const engine = this.engines.require(
       id,
       () => new BadRequestException('Session is not started. Call POST /sessions/:sessionId/start first.'),

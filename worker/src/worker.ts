@@ -301,6 +301,11 @@ async function updateSessionRow(
       sets.push(`"lastActiveAt" = $${idx++}`);
       vals.push(fields.lastActiveAt);
     }
+    if (fields.status === 'disconnected') {
+      sets.push(`"claimedAt" = NULL`, `"leaseExpiresAt" = NULL`);
+    } else {
+      sets.push(`"claimedAt" = COALESCE("claimedAt", NOW())`, `"leaseExpiresAt" = NOW() + INTERVAL '2 minutes'`);
+    }
     if (fields.qrDataUrl !== undefined) {
       sets.push(`"config" = jsonb_set(COALESCE("config"::jsonb, '{}'::jsonb), '{lastQr}', to_jsonb($${idx++}::text))`);
       vals.push(fields.qrDataUrl ?? '');
@@ -763,22 +768,44 @@ async function writeHeartbeat(): Promise<void> {
        updated_at = NOW()`,
     [WORKER_ID, shuttingDown ? 'stopping' : 'online', JSON.stringify(active), Math.round(process.uptime()), memoryMb],
   );
+
+  // Renew session ownership leases so the Vercel API never mistakes our live sessions as dead.
+  if (!shuttingDown && sessions.size > 0) {
+    const activeIds = [...sessions.keys()];
+    await pool
+      .query(
+        `UPDATE ${T_SESSIONS}
+         SET "nodeId" = $1,
+             "claimedAt" = COALESCE("claimedAt", NOW()),
+             "leaseExpiresAt" = NOW() + INTERVAL '2 minutes',
+             "lastActiveAt" = NOW(),
+             "updatedAt" = NOW()
+         WHERE "id" = ANY($2::uuid[])`,
+        [WORKER_ID, activeIds],
+      )
+      .catch(err => logger.warn({ err: String(err) }, 'Could not renew session leases'));
+  }
 }
 
 async function reconcileExistingSessions(): Promise<void> {
   try {
-    const res = await pool.query<{ id: string }>(
-      `SELECT DISTINCT session_id AS id FROM ${T_AUTH} WHERE key_type = 'creds' AND key_id = 'default'`,
+    const res = await pool.query<{ id: string; status: string }>(
+      `SELECT s."id", s."status"
+       FROM ${T_SESSIONS} s
+       INNER JOIN ${T_AUTH} a
+         ON a.session_id = s."id"::text AND a.key_type = 'creds' AND a.key_id = 'default'
+       WHERE s."status" IN ('initializing', 'qr_ready', 'authenticating', 'ready')`,
     );
     for (const row of res.rows) {
       if (shuttingDown) break;
-      logger.info({ sessionId: row.id }, 'Restoring Baileys session from Postgres auth store');
+      if (sessions.has(row.id)) continue;
+      logger.info({ sessionId: row.id, status: row.status }, 'Restoring Baileys session from Postgres auth store');
       await startSession(row.id).catch(err =>
-        logger.warn({ sessionId: row.id, err: String(err) }, 'Failed to restore session on boot'),
+        logger.warn({ sessionId: row.id, err: String(err) }, 'Failed to restore session'),
       );
     }
   } catch (err) {
-    logger.warn({ err: String(err) }, 'Could not reconcile existing sessions on boot');
+    logger.warn({ err: String(err) }, 'Could not reconcile existing sessions');
   }
 }
 
@@ -851,12 +878,18 @@ async function main(): Promise<void> {
   await reconcileExistingSessions();
 
   let lastHeartbeat = Date.now();
+  let lastReconcile = Date.now();
   while (!shuttingDown) {
     try {
       const processed = await pollNextCommand();
-      if (Date.now() - lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
+      const now = Date.now();
+      if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
         await writeHeartbeat();
-        lastHeartbeat = Date.now();
+        lastHeartbeat = now;
+      }
+      if (now - lastReconcile >= 30_000) {
+        await reconcileExistingSessions();
+        lastReconcile = now;
       }
       if (!processed) {
         await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
