@@ -1,0 +1,206 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  NotFoundException,
+  Param,
+  Post,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { randomUUID } from 'crypto';
+import { IsIn, IsObject, IsOptional, IsString } from 'class-validator';
+import { RequireRole } from '../auth/decorators/auth.decorators';
+import { ApiKeyRole } from '../auth/entities/api-key.entity';
+
+const ALLOWED_COMMAND_TYPES = [
+  'ping',
+  'start_session',
+  'stop_session',
+  'logout_session',
+  'get_qr',
+  'request_pairing_code',
+  'send_text',
+  'send_media',
+] as const;
+
+export type WorkerCommandType = (typeof ALLOWED_COMMAND_TYPES)[number];
+
+export class EnqueueWorkerCommandDto {
+  @IsString()
+  @IsIn(ALLOWED_COMMAND_TYPES)
+  type!: WorkerCommandType;
+
+  @IsOptional()
+  @IsString()
+  sessionId?: string;
+
+  @IsOptional()
+  @IsObject()
+  payload?: Record<string, unknown>;
+}
+
+function resolveSchema(): string {
+  const raw = process.env.POSTGRES_SCHEMA?.trim() || 'public';
+  if (!/^[a-z_][a-z0-9_]*$/.test(raw)) {
+    throw new BadRequestException('Invalid POSTGRES_SCHEMA');
+  }
+  return raw;
+}
+
+@ApiTags('worker')
+@Controller('worker')
+@RequireRole(ApiKeyRole.OPERATOR)
+export class WorkerController {
+  private ensured = false;
+
+  constructor(@InjectDataSource('data') private readonly dataSource: DataSource) {}
+
+  private isPostgres(): boolean {
+    return this.dataSource.options.type === 'postgres';
+  }
+
+  private async ensureTables(): Promise<void> {
+    if (!this.isPostgres()) {
+      throw new ServiceUnavailableException(
+        'Worker command queue requires PostgreSQL (DATABASE_TYPE=postgres or DATABASE_URL).',
+      );
+    }
+    if (this.ensured) return;
+    const s = resolveSchema();
+    await this.dataSource.query(`
+      CREATE TABLE IF NOT EXISTS "${s}"."openwa_worker_commands" (
+        id           UUID PRIMARY KEY,
+        session_id   TEXT,
+        type         TEXT NOT NULL,
+        payload      JSONB NOT NULL DEFAULT '{}'::jsonb,
+        status       TEXT NOT NULL DEFAULT 'pending',
+        result       JSONB,
+        error        TEXT,
+        worker_id    TEXT,
+        created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        started_at   TIMESTAMPTZ,
+        completed_at TIMESTAMPTZ
+      )
+    `);
+    await this.dataSource.query(`
+      CREATE INDEX IF NOT EXISTS "IDX_openwa_worker_commands_status_created"
+      ON "${s}"."openwa_worker_commands" (status, created_at)
+    `);
+    await this.dataSource.query(`
+      CREATE TABLE IF NOT EXISTS "${s}"."openwa_worker_heartbeats" (
+        worker_id       TEXT PRIMARY KEY,
+        status          TEXT NOT NULL,
+        active_sessions JSONB NOT NULL DEFAULT '[]'::jsonb,
+        uptime_sec      INTEGER NOT NULL DEFAULT 0,
+        memory_mb       INTEGER NOT NULL DEFAULT 0,
+        updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    this.ensured = true;
+  }
+
+  @Get('status')
+  @ApiOperation({ summary: 'List active background Baileys worker heartbeats and queue counts' })
+  @ApiResponse({ status: 200, description: 'Worker status summary' })
+  async getStatus() {
+    await this.ensureTables();
+    const s = resolveSchema();
+    const [workers, counts] = await Promise.all([
+      this.dataSource.query<
+        Array<{
+          worker_id: string;
+          status: string;
+          active_sessions: unknown;
+          uptime_sec: number;
+          memory_mb: number;
+          updated_at: string;
+        }>
+      >(`SELECT worker_id, status, active_sessions, uptime_sec, memory_mb, updated_at FROM "${s}"."openwa_worker_heartbeats" ORDER BY updated_at DESC`),
+      this.dataSource.query<Array<{ status: string; count: string }>>(
+        `SELECT status, COUNT(*)::text AS count FROM "${s}"."openwa_worker_commands" GROUP BY status`,
+      ),
+    ]);
+
+    const queueCounts: Record<string, number> = { pending: 0, processing: 0, completed: 0, failed: 0 };
+    for (const row of counts) {
+      queueCounts[row.status] = Number(row.count);
+    }
+
+    return {
+      workers: workers.map(w => ({
+        workerId: w.worker_id,
+        status: w.status,
+        activeSessions: w.active_sessions,
+        uptimeSec: w.uptime_sec,
+        memoryMb: w.memory_mb,
+        updatedAt: w.updated_at,
+        healthy: w.status === 'online' && Date.now() - new Date(w.updated_at).getTime() < 60_000,
+      })),
+      queue: queueCounts,
+    };
+  }
+
+  @Post('commands')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({ summary: 'Enqueue a command for the background Baileys worker daemon' })
+  @ApiResponse({ status: 202, description: 'Command queued' })
+  async enqueueCommand(@Body() dto: EnqueueWorkerCommandDto) {
+    await this.ensureTables();
+    const s = resolveSchema();
+    const id = randomUUID();
+    await this.dataSource.query(
+      `INSERT INTO "${s}"."openwa_worker_commands" (id, session_id, type, payload, status)
+       VALUES ($1, $2, $3, $4::jsonb, 'pending')`,
+      [id, dto.sessionId ?? null, dto.type, JSON.stringify(dto.payload ?? {})],
+    );
+    return { id, status: 'pending', type: dto.type, sessionId: dto.sessionId ?? null };
+  }
+
+  @Get('commands/:id')
+  @ApiOperation({ summary: 'Check the status and result of a queued worker command' })
+  @ApiResponse({ status: 200, description: 'Command state' })
+  async getCommand(@Param('id') id: string) {
+    await this.ensureTables();
+    const s = resolveSchema();
+    const rows = await this.dataSource.query<
+      Array<{
+        id: string;
+        session_id: string | null;
+        type: string;
+        status: string;
+        result: unknown;
+        error: string | null;
+        worker_id: string | null;
+        created_at: string;
+        started_at: string | null;
+        completed_at: string | null;
+      }>
+    >(
+      `SELECT id, session_id, type, status, result, error, worker_id, created_at, started_at, completed_at
+       FROM "${s}"."openwa_worker_commands" WHERE id = $1`,
+      [id],
+    );
+    if (rows.length === 0) {
+      throw new NotFoundException(`Worker command ${id} not found`);
+    }
+    const r = rows[0];
+    return {
+      id: r.id,
+      sessionId: r.session_id,
+      type: r.type,
+      status: r.status,
+      result: r.result,
+      error: r.error,
+      workerId: r.worker_id,
+      createdAt: r.created_at,
+      startedAt: r.started_at,
+      completedAt: r.completed_at,
+    };
+  }
+}
