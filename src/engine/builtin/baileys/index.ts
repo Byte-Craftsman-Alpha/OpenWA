@@ -51,13 +51,17 @@ export class BaileysPlugin implements IEnginePlugin {
     // context.config (the `engine` sub-tree in configuration.ts). Per-call config carries
     // engine-neutral fields (sessionId, proxy) plus authDir, the base the factory hardens and purges,
     // which wins over context.config.
-    const engineConfig = (this.context?.config ?? this.registeredConfig ?? {}) as { baileys?: { authDir?: string } };
+    const engineConfig = (this.context?.config ?? this.registeredConfig ?? {}) as {
+      baileys?: { authDir?: string; authStore?: 'file' | 'postgres' };
+    };
     const authDir = (config.authDir as string | undefined) ?? engineConfig.baileys?.authDir ?? './data/baileys';
+    const authStore = (config.authStore as 'file' | 'postgres' | undefined) ?? engineConfig.baileys?.authStore;
 
     return new BaileysAdapter({
       sessionId,
       dbSessionId,
       authDir,
+      authStore,
       proxyUrl,
       messageStore: this.messageStore,
       lidMappingStore: this.lidMappingStore,

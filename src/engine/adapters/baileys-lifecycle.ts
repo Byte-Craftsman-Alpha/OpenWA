@@ -22,6 +22,11 @@ import { type ConcurrencyLimiter } from '../../common/utils/concurrency-limiter'
 import { type createLogger } from '../../common/services/logger.service';
 import { BaileysAdapterConfig } from '../types/baileys.types';
 import { drainAuthFolder, useAtomicMultiFileAuthState } from './baileys-auth-store';
+import {
+  clearPostgresAuthState,
+  isPostgresAuthStoreEnabled,
+  usePostgresAuthState,
+} from './baileys-pg-auth-store';
 import { createBaileysLogger } from './baileys-logger';
 import { GroupMetadataCache, groupMetadataCacheTtlMs } from './baileys-group-metadata-cache';
 import { BaileysVersionResolver } from './baileys-version-resolver';
@@ -683,7 +688,9 @@ export class BaileysLifecycle {
       if (this.intentionalClose) {
         return;
       }
-      const auth = await useAtomicMultiFileAuthState(this.host.authPath, b, this.host.logger);
+      const auth = isPostgresAuthStoreEnabled(this.host.config.authStore)
+        ? await usePostgresAuthState(this.host.config.sessionId, b, this.host.logger)
+        : await useAtomicMultiFileAuthState(this.host.authPath, b, this.host.logger);
       const { state, saveCreds } = auth;
       closeAuth = typeof auth.close === 'function' ? auth.close : undefined;
       if (closeAuth) {
@@ -1796,6 +1803,7 @@ export class BaileysLifecycle {
    * A dir that cannot be listed is answered yes: nothing then proves the session has no linked device.
    */
   private async keepsQuarantinedCredentials(): Promise<boolean> {
+    if (isPostgresAuthStoreEnabled(this.host.config.authStore)) return false;
     try {
       return (await fs.promises.readdir(this.host.authPath)).some(entry => entry.startsWith('corrupt-'));
     } catch (err) {
@@ -2090,6 +2098,19 @@ export class BaileysLifecycle {
    */
   private async clearAuthState(): Promise<void> {
     await this.drainAuthStates();
+    if (isPostgresAuthStoreEnabled(this.host.config.authStore)) {
+      try {
+        await clearPostgresAuthState(this.host.config.sessionId);
+        this.host.logger.log('Cleared Baileys Postgres auth state', { sessionId: this.host.config.sessionId });
+        return;
+      } catch (err) {
+        this.host.logger.warn('Failed to clear Baileys Postgres auth state', {
+          sessionId: this.host.config.sessionId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        throw err;
+      }
+    }
     try {
       await fs.promises.rm(this.host.authPath, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 });
       this.host.logger.log('Cleared Baileys auth state', { authPath: this.host.authPath });

@@ -50,6 +50,8 @@ export interface BaileysAdapterConfig {
   /** Session UUID (Session.id) — keys the FK-bound baileys_stored_messages rows via messageStore. */
   dbSessionId: string;
   authDir: string;
+  /** Where to persist Baileys Signal keys & creds ('file' default, or 'postgres' for serverless/multi-host). */
+  authStore?: 'file' | 'postgres';
   proxyUrl?: string;
   /** Persisted store for reply/forward/react/delete. Provided by the plugin; the four ops require it. */
   messageStore?: BaileysMessageStore;

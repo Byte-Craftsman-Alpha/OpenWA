@@ -10,6 +10,7 @@ import { BaileysPlugin } from './builtin/baileys';
 import { createLogger } from '../common/services/logger.service';
 import { BaileysMessageStoreService } from './adapters/baileys-message-store.service';
 import { drainAuthFolder } from './adapters/baileys-auth-store';
+import { clearPostgresAuthState, isPostgresAuthStoreEnabled } from './adapters/baileys-pg-auth-store';
 import { LidMappingStoreService } from './identity/lid-mapping-store.service';
 import { ChatStateStoreService } from './adapters/baileys-chat-state-store.service';
 import { StoredChatPreviewService } from './adapters/baileys-stored-chat-previews.service';
@@ -335,6 +336,15 @@ export class EngineFactory implements OnModuleInit {
       return;
     }
     await this.lidMappingStore.releaseSession(sessionId);
+    if (isPostgresAuthStoreEnabled(this.configService.get<'file' | 'postgres'>('engine.baileys.authStore'))) {
+      await clearPostgresAuthState(sessionId).catch(error => {
+        this.logger.warn('Failed to clear Baileys Postgres auth state during purge', {
+          action: 'engine_purge_pg_failed',
+          sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
     const wwjsRoot = path.resolve(this.sessionDataPath());
     const baileysRoot = path.resolve(this.baileysAuthBase());
     const dirs: Array<{ engine: string; root: string; dir: string }> = [
