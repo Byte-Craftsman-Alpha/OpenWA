@@ -9,9 +9,19 @@
     "api/index.ts": {
       "maxDuration": 300,
       "includeFiles": "{dist/**,dashboard/dist/**,package.json}"
+    },
+    "api/worker-start.ts": {
+      "maxDuration": 30,
+      "includeFiles": "{dist/**,package.json}"
+    },
+    "api/worker-stop.ts": {
+      "maxDuration": 30,
+      "includeFiles": "{dist/**,package.json}"
     }
   },
   "rewrites": [
+    { "source": "/api/worker-start", "destination": "/api/worker-start" },
+    { "source": "/api/worker-stop", "destination": "/api/worker-stop" },
     { "source": "/api/(.*)", "destination": "/api/index" },
     { "source": "/api", "destination": "/api/index" },
     { "source": "/socket.io/(.*)", "destination": "/api/index" },
@@ -44,6 +54,22 @@
         "timeoutSeconds": 5,
         "failureThreshold": 3
       }
+    }
+  },
+  "schedules": {
+    "worker-start-daily": {
+      "schedule": "0 9 * * *",
+      "timezone": "Asia/Kolkata",
+      "jitter": 15,
+      "path": "/api/worker-start",
+      "requestMethod": "POST"
+    },
+    "worker-stop-daily": {
+      "schedule": "0 21 * * *",
+      "timezone": "Asia/Kolkata",
+      "jitter": 15,
+      "path": "/api/worker-stop",
+      "requestMethod": "POST"
     }
   }
 }
