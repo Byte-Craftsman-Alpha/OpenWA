@@ -59,8 +59,8 @@ function buildPoolConfig(): PoolConfig {
       password: decodeURIComponent(parsed.password || ''),
       database: decodeURIComponent(parsed.pathname.replace(/^\/+/, '')) || 'postgres',
       ssl: useSsl ? { rejectUnauthorized } : false,
-      max: Number(process.env.DATABASE_POOL_SIZE || '4'),
-      idleTimeoutMillis: 15_000,
+      max: Number(process.env.DATABASE_POOL_SIZE || '2'),
+      idleTimeoutMillis: Number(process.env.DATABASE_IDLE_TIMEOUT_MS || '5000'),
       connectionTimeoutMillis: 10_000,
     };
   }
@@ -75,8 +75,8 @@ function buildPoolConfig(): PoolConfig {
       process.env.DATABASE_SSL === 'true'
         ? { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false' }
         : false,
-    max: Number(process.env.DATABASE_POOL_SIZE || '4'),
-    idleTimeoutMillis: 15_000,
+    max: Number(process.env.DATABASE_POOL_SIZE || '2'),
+    idleTimeoutMillis: Number(process.env.DATABASE_IDLE_TIMEOUT_MS || '5000'),
     connectionTimeoutMillis: 10_000,
   };
 }
