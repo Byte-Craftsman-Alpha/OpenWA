@@ -597,6 +597,7 @@ export function useWebSocket(events: WebSocketEvents = {}) {
   }, []);
 
   const connect = useCallback(() => {
+    if (import.meta.env.VITE_DISABLE_WEBSOCKET === 'true') return;
     if (socketRef.current) return;
     if (eventsDenied) return;
 

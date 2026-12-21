@@ -151,8 +151,11 @@ export function applyPostgresUrlDefaults(env: NodeJS.ProcessEnv = process.env): 
 
   if (isVercel(env)) {
     setIfBlank(env, 'ENGINE_TYPE', 'baileys');
-    setIfBlank(env, 'DATABASE_POOL_SIZE', '1');
-    setIfBlank(env, 'DATABASE_IDLE_TIMEOUT_MS', '3000');
+    setIfBlank(env, 'DATABASE_POOL_SIZE', '3');
+    setIfBlank(env, 'DATABASE_IDLE_TIMEOUT_MS', '5000');
+    if (env.DATABASE_PORT?.trim() === '6543') {
+      setIfBlank(env, 'DATABASE_SKIP_ADVISORY_LOCK', 'true');
+    }
     setIfBlank(env, 'STORAGE_LOCAL_PATH', defaultStorageRoot(env));
     setIfBlank(env, 'PLUGIN_STATE_DIR', defaultDataDir(env));
     setIfBlank(env, 'SESSION_DATA_PATH', defaultSessionDataPath(env));
