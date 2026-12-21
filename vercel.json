@@ -17,11 +17,16 @@
     "api/worker-stop.ts": {
       "maxDuration": 30,
       "includeFiles": "{dist/**,package.json}"
+    },
+    "api/db-keepalive.ts": {
+      "maxDuration": 30,
+      "includeFiles": "{dist/**,package.json}"
     }
   },
   "rewrites": [
     { "source": "/api/worker-start", "destination": "/api/worker-start" },
     { "source": "/api/worker-stop", "destination": "/api/worker-stop" },
+    { "source": "/api/db-keepalive", "destination": "/api/db-keepalive" },
     { "source": "/api/(.*)", "destination": "/api/index" },
     { "source": "/api", "destination": "/api/index" },
     { "source": "/socket.io/(.*)", "destination": "/api/index" },
@@ -69,6 +74,13 @@
       "timezone": "Asia/Kolkata",
       "jitter": 15,
       "path": "/api/worker-stop",
+      "requestMethod": "POST"
+    },
+    "db-keepalive": {
+      "schedule": "0 4 */3 * *",
+      "timezone": "Asia/Kolkata",
+      "jitter": 15,
+      "path": "/api/db-keepalive",
       "requestMethod": "POST"
     }
   }
