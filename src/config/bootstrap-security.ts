@@ -1,4 +1,5 @@
 import { namesBundledContainer } from '../modules/docker/bundled-host';
+import { isVercel } from './serverless';
 
 export interface CorsPolicy {
   /** Explicit origin allowlist (empty when none / wildcard blocked). */
@@ -123,7 +124,9 @@ export function isDashboardCspUpgradeTrapLikely(env: {
 const BODY_LIMIT_PATTERN = /^\d+(\.\d+)?\s?(b|kb|mb|gb|tb|pb)?$/i;
 export function resolveBodyLimit(bodySizeEnv?: string): string {
   const trimmed = bodySizeEnv?.trim();
-  return trimmed && BODY_LIMIT_PATTERN.test(trimmed) ? trimmed : '25mb';
+  if (trimmed && BODY_LIMIT_PATTERN.test(trimmed)) return trimmed;
+  // Vercel Functions enforce a 4.5 MB request/response payload cap.
+  return isVercel() ? '4mb' : '25mb';
 }
 
 /**

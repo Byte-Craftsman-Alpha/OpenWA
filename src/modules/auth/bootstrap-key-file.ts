@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, unlinkSync } from 'fs';
-import { join } from 'path';
 import { writeSecretFile } from '../../common/utils/secret-file';
+import { defaultBootstrapKeyFile } from '../../config/serverless';
 import type { LoggerService } from '../../common/services/logger.service';
 
 /**
@@ -20,7 +20,7 @@ import type { LoggerService } from '../../common/services/logger.service';
  * `data/.api-key`.
  */
 export function bootstrapKeyFilePath(): string {
-  return process.env.BOOTSTRAP_KEY_FILE?.trim() || join(process.cwd(), 'data', '.api-key');
+  return process.env.BOOTSTRAP_KEY_FILE?.trim() || defaultBootstrapKeyFile();
 }
 
 /** The raw key the file holds, or null when absent, unreadable or empty. Never throws. */

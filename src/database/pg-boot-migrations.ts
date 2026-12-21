@@ -174,41 +174,56 @@ export async function createLockedPostgresDataSource(
     };
     driver?.master?.on?.('acquire', onAcquire);
     driver?.master?.on?.('release', onRelease);
-    const lockClient = createLockClient(lockClientConfig(options), () => {
-      if (!holding || lockLost) return;
-      lockLost = true;
-      const pids = collectMigratorPids(driver, activePids);
-      if (pids.length === 0) {
-        void migrator.destroy().catch(() => undefined);
-        return;
-      }
-      cancelInFlight = cancelMigratorBackends(options, pids, createCancelClient)
-        .catch(() => undefined)
-        .finally(() => void migrator.destroy().catch(() => undefined));
-    });
-    try {
-      await lockClient.connect();
-      await lockClient.query('SET statement_timeout = 0');
-      await lockClient.query('SET idle_session_timeout = 0').catch(() => undefined);
-      await lockClient.query('SELECT pg_advisory_lock($1, $2)', [...config.lockKeys]);
-      holding = true;
+    const skipAdvisoryLock = process.env.DATABASE_SKIP_ADVISORY_LOCK === 'true';
+    if (skipAdvisoryLock) {
       try {
         if (config.migrate) {
           await config.migrate(migrator);
         } else {
           await migrator.runMigrations({ transaction: options.migrationsTransactionMode });
         }
-        if (lockLost) throw new Error('Boot migration lock connection lost while migrating; retrying the boot');
       } finally {
-        holding = false;
         const remove = driver?.master?.off ?? driver?.master?.removeListener;
         remove?.call(driver?.master, 'acquire', onAcquire);
         remove?.call(driver?.master, 'release', onRelease);
-        await lockClient.query('SELECT pg_advisory_unlock($1, $2)', [...config.lockKeys]).catch(() => undefined);
       }
-    } finally {
-      await lockClient.end().catch(() => undefined);
-      await cancelInFlight;
+    } else {
+      const lockClient = createLockClient(lockClientConfig(options), () => {
+        if (!holding || lockLost) return;
+        lockLost = true;
+        const pids = collectMigratorPids(driver, activePids);
+        if (pids.length === 0) {
+          void migrator.destroy().catch(() => undefined);
+          return;
+        }
+        cancelInFlight = cancelMigratorBackends(options, pids, createCancelClient)
+          .catch(() => undefined)
+          .finally(() => void migrator.destroy().catch(() => undefined));
+      });
+      try {
+        await lockClient.connect();
+        await lockClient.query('SET statement_timeout = 0');
+        await lockClient.query('SET idle_session_timeout = 0').catch(() => undefined);
+        await lockClient.query('SELECT pg_advisory_lock($1, $2)', [...config.lockKeys]);
+        holding = true;
+        try {
+          if (config.migrate) {
+            await config.migrate(migrator);
+          } else {
+            await migrator.runMigrations({ transaction: options.migrationsTransactionMode });
+          }
+          if (lockLost) throw new Error('Boot migration lock connection lost while migrating; retrying the boot');
+        } finally {
+          holding = false;
+          const remove = driver?.master?.off ?? driver?.master?.removeListener;
+          remove?.call(driver?.master, 'acquire', onAcquire);
+          remove?.call(driver?.master, 'release', onRelease);
+          await lockClient.query('SELECT pg_advisory_unlock($1, $2)', [...config.lockKeys]).catch(() => undefined);
+        }
+      } finally {
+        await lockClient.end().catch(() => undefined);
+        await cancelInFlight;
+      }
     }
   } finally {
     await migrator.destroy().catch(() => undefined);

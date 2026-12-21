@@ -172,6 +172,8 @@ export function validateEnv(config: EnvConfig): EnvConfig {
     }
   };
   checkEnum('ENGINE_TYPE', ['whatsapp-web.js', 'baileys']);
+  checkEnum('BAILEYS_AUTH_STORE', ['file', 'postgres']);
+  checkEnum('WORKER_MODE', ['inline', 'remote']);
   checkEnum('STORAGE_TYPE', ['local', 's3']);
   checkEnum('MESSAGE_INLINE_MEDIA', ['inline', 'archive']);
   checkEnum('SQLITE_JOURNAL_MODE', ['WAL', 'DELETE']);

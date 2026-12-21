@@ -18,6 +18,12 @@ import { resolveSqliteJournalMode } from '../database/sqlite-pragmas';
 import { resolveBrowserSessionTtlMs } from '../modules/auth/browser-session.util';
 import { parsePuppeteerArgs } from './puppeteer-args';
 import { resolveEnvPath } from '../common/utils/env-path';
+import {
+  defaultBaileysAuthDir,
+  defaultDataDir,
+  defaultSessionDataPath,
+  defaultStorageRoot,
+} from './serverless';
 
 /**
  * Root of the host's persistent state. Relative on purpose: the image sets WORKDIR /app and mounts
@@ -40,7 +46,7 @@ import { resolveEnvPath } from '../common/utils/env-path';
  * the one piece of state a test lane cannot redirect, which is why every e2e suite in a run shares
  * one registry file and rewrites the developer's copy of it.
  */
-export const DEFAULT_DATA_DIR = './data';
+export const DEFAULT_DATA_DIR = defaultDataDir();
 
 /** Where installed plugin packages live when PLUGINS_DIR is unset — the tree the registry is in. */
 export const DEFAULT_PLUGINS_DIR = path.join(DEFAULT_DATA_DIR, 'plugins');
@@ -282,11 +288,12 @@ export default () => ({
       // why a huge one is not either.
       protocolTimeoutMs: resolvePositiveIntEnv(process.env.PUPPETEER_PROTOCOL_TIMEOUT_MS, 0, MAX_TIMER_MS) || undefined,
     },
-    sessionDataPath: resolveEnvPath('SESSION_DATA_PATH', process.env.SESSION_DATA_PATH, './data/sessions'),
+    sessionDataPath: resolveEnvPath('SESSION_DATA_PATH', process.env.SESSION_DATA_PATH, defaultSessionDataPath()),
     // Baileys engine (used when ENGINE_TYPE=baileys). Multi-file auth state base dir; each session
     // gets its own subdirectory. Read by the Baileys plugin from the opaque engine config blob.
     baileys: {
-      authDir: resolveEnvPath('BAILEYS_AUTH_DIR', process.env.BAILEYS_AUTH_DIR, './data/baileys'),
+      authDir: resolveEnvPath('BAILEYS_AUTH_DIR', process.env.BAILEYS_AUTH_DIR, defaultBaileysAuthDir()),
+      authStore: (process.env.BAILEYS_AUTH_STORE?.trim() || 'file') as 'file' | 'postgres',
     },
   },
 
@@ -567,7 +574,7 @@ export default () => ({
   // Storage configuration
   storage: {
     type: process.env.STORAGE_TYPE?.trim() || 'local',
-    localPath: process.env.STORAGE_LOCAL_PATH?.trim() || './data/media',
+    localPath: process.env.STORAGE_LOCAL_PATH?.trim() || defaultStorageRoot(),
     s3: {
       bucket: process.env.S3_BUCKET?.trim() || undefined,
       region: process.env.S3_REGION?.trim() || undefined,

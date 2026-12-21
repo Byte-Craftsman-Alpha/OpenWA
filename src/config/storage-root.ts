@@ -1,8 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { defaultStorageRoot } from './serverless';
 
 /** Storage root used when STORAGE_LOCAL_PATH is unset. Mirrors configuration.ts's `storage.localPath`. */
-export const DEFAULT_STORAGE_ROOT = './data/media';
+export const DEFAULT_STORAGE_ROOT = defaultStorageRoot();
 
 /**
  * Storage roots no operator ever chose: `GET /infra/status` read a config key that never existed

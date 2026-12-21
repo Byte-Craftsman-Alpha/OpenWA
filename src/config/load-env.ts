@@ -4,6 +4,7 @@ import * as path from 'path';
 import { applyLogLevelFromEnv, createLogger, logFormatFromEnv } from '../common/services/logger.service';
 import { writeSecretFile } from '../common/utils/secret-file';
 import { clearBlankEnv, recordOsEnvKeys, recordPinnedEnvKeys, BLANK_SHADOWED_ENV_KEYS } from './env-precedence';
+import { applyPostgresUrlDefaults, isVercel } from './serverless';
 
 // LoggerService reads its format per write, and the loader writes its own lines only once both env
 // files are merged and LOG_LEVEL is applied, so those lines follow what the files configure.
@@ -47,23 +48,26 @@ export function loadEnvironment(): void {
 }
 
 function mergeEnvironment(lines: Array<{ level: 'log' | 'warn'; message: string }>): void {
+  const serverless = isVercel();
   const generatedEnvPath = path.resolve(process.cwd(), 'data', '.env.generated');
   const userEnvPath = path.resolve(process.cwd(), '.env');
 
-  // Ensure data directory exists
+  // Ensure data directory exists (skipped on Vercel where process.cwd() is read-only).
   const dataDir = path.dirname(generatedEnvPath);
-  if (!fs.existsSync(dataDir)) {
+  if (!serverless && !fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
   }
 
   // Tighten any pre-existing secret files written before per-file 0600 perms (best-effort) — the
   // generated .env holds S3/DB/Redis secrets and .api-key holds the raw admin key.
-  for (const secret of [generatedEnvPath, path.resolve(dataDir, '.api-key')]) {
-    if (fs.existsSync(secret)) {
-      try {
-        fs.chmodSync(secret, 0o600);
-      } catch {
-        /* best-effort */
+  if (!serverless) {
+    for (const secret of [generatedEnvPath, path.resolve(dataDir, '.api-key')]) {
+      if (fs.existsSync(secret)) {
+        try {
+          fs.chmodSync(secret, 0o600);
+        } catch {
+          /* best-effort */
+        }
       }
     }
   }
@@ -74,6 +78,10 @@ function mergeEnvironment(lines: Array<{ level: 'log' | 'warn'; message: string 
   // value — so treat a blank value as unset for every dashboard-managed, blank-forwarded key (engine
   // selection and the external-Postgres password).
   clearBlankEnv(process.env, BLANK_SHADOWED_ENV_KEYS);
+
+  // Derive DATABASE_* / MAIN_DATABASE_* from DATABASE_URL / MAIN_DATABASE_URL (Supabase, Neon, etc.)
+  // and apply read-only-filesystem defaults on Vercel before snapshotting OS-provided env keys.
+  applyPostgresUrlDefaults(process.env);
 
   // Snapshot what the HOST supplied, before the two file layers below are merged in. Afterwards a
   // file value is indistinguishable from an orchestrator override — both just sit in process.env —
@@ -87,6 +95,8 @@ function mergeEnvironment(lines: Array<{ level: 'log' | 'warn'; message: string 
     // dotenv hands a read failure back instead of throwing: skipping the file would boot on the saved configuration and
     // the defaults (another database, a freshly seeded admin key).
     if (error) throw new Error(`Cannot read ${userEnvPath}: ${error.message}`);
+    // Allow DATABASE_URL / MAIN_DATABASE_URL inside local .env files to populate discrete fields too.
+    applyPostgresUrlDefaults(process.env);
   }
 
   // Snapshot the layers that will SHADOW the dashboard-saved file — process env plus the .env just
@@ -96,6 +106,13 @@ function mergeEnvironment(lines: Array<{ level: 'log' | 'warn'; message: string 
   recordPinnedEnvKeys(process.env);
 
   // 3. Dashboard-saved config (does not override .env or process env)
+  if (serverless) {
+    lines.push({
+      level: 'log',
+      message: 'Serverless environment detected (VERCEL=1): skipping local data/.env.generated creation.',
+    });
+    return;
+  }
   if (fs.existsSync(generatedEnvPath)) {
     lines.push({ level: 'log', message: `Loading saved configuration from: ${generatedEnvPath}` });
     const { parsed = {}, error } = dotenv.config({ path: generatedEnvPath, override: false, quiet: true });
