@@ -19,6 +19,7 @@ import { SendIdempotencyKey } from './entities/send-idempotency-key.entity';
 import { SendIdempotencyService } from './idempotency/send-idempotency.service';
 import { SendIdempotencyInterceptor } from './idempotency/send-idempotency.interceptor';
 import { PLUGIN_MESSAGE_PORT } from '../../core/plugins/plugin-host-ports';
+import { WorkerModule } from '../worker/worker.module';
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { PLUGIN_MESSAGE_PORT } from '../../core/plugins/plugin-host-ports';
     SessionModule,
     TemplateModule,
     ChatMediaModule,
+    WorkerModule,
   ],
   controllers: [MessageController],
   providers: [

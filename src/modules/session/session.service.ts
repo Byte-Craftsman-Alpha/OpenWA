@@ -1308,11 +1308,8 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     { explicit = false, relink = false }: { explicit?: boolean; relink?: boolean } = {},
   ): Promise<Session> {
     if (isRemoteWorkerMode()) {
-      const session = await this.findOne(id);
-      if (session.status !== SessionStatus.READY) {
-        await this.sessionRepository.update(id, { status: SessionStatus.INITIALIZING });
-      }
-      await this.enqueueWorkerCommand('start_session', id, { relink, explicit });
+      await this.findOne(id);
+      await this.workerBridge!.enqueueAndWait('start_session', id, { relink, explicit }, 25_000);
       return this.findOne(id);
     }
     // Refused before the claim, the stop clear and the session:starting hook: none of them should run
@@ -1543,13 +1540,17 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
   async stop(id: string): Promise<Session> {
     if (isRemoteWorkerMode()) {
       await this.findOne(id);
+      try {
+        await this.workerBridge!.enqueueAndWait('stop_session', id, {}, 25_000);
+      } catch (err) {
+        this.logger.warn(`stop_session worker dispatch skipped: ${err instanceof Error ? err.message : String(err)}`);
+      }
       await this.sessionRepository.update(id, {
         status: SessionStatus.DISCONNECTED,
         nodeId: null,
         claimedAt: null,
         leaseExpiresAt: null,
       });
-      await this.enqueueWorkerCommand('stop_session', id);
       return this.findOne(id);
     }
     // Synchronous stop-mark before the awaited fence — see delete() for why.
@@ -1604,6 +1605,11 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
   async logout(id: string): Promise<Session> {
     if (isRemoteWorkerMode()) {
       await this.findOne(id);
+      try {
+        await this.workerBridge!.enqueueAndWait('logout_session', id, {}, 25_000);
+      } catch (err) {
+        this.logger.warn(`logout_session worker dispatch skipped: ${err instanceof Error ? err.message : String(err)}`);
+      }
       await this.sessionRepository.update(id, {
         status: SessionStatus.DISCONNECTED,
         phone: null,
@@ -1612,7 +1618,6 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
         claimedAt: null,
         leaseExpiresAt: null,
       });
-      await this.enqueueWorkerCommand('logout_session', id);
       return this.findOne(id);
     }
     // A start still waiting on its claim yields to the logout rather than relaunching the session it just
