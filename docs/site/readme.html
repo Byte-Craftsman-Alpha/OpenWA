@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Full README — OpenWA Cloud Docs</title>
+  <meta name="description" content="Live web-rendered README.md with Mermaid diagrams and uniform galleries" />
+  <link rel="icon" type="image/svg+xml" href="docs/logo/openwa.svg" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Toggle navigation">☰ Menu</button>
+      <a class="brand" href="index.html">
+        <img src="docs/logo/openwa.svg" alt="OpenWA Logo" width="32" height="32" />
+        <span>OpenWA</span>
+        <span class="brand-badge">Cloud Docs</span>
+      </a>
+    </div>
+    <nav class="topbar-nav" aria-label="Primary">
+      <a href="index.html">Overview</a>
+      <a href="quickstart.html">Quick Start</a>
+      <a href="messaging.html">Messages</a>
+      <a href="verification.html">Verification</a>
+      <a href="webhooks.html">Webhooks</a>
+      <a href="quota.html">Quota</a>
+      <a href="readme.html">README</a>
+    </nav>
+    <div class="topbar-actions">
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme">☀️ Light</button>
+      <a class="icon-btn" href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Documentation Navigation">
+      <div class="sidebar-group"><div class="sidebar-label">Getting Started</div>
+<a href="index.html"><span class="sidebar-dot"></span>Overview</a>
+<a href="quickstart.html"><span class="sidebar-dot"></span>Quick Start &amp; Deploy</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">API Reference</div>
+<a href="messaging.html"><span class="sidebar-dot"></span>Sending Messages API</a>
+<a href="verification.html"><span class="sidebar-dot"></span>Number Check &amp; Groups</a>
+<a href="webhooks.html"><span class="sidebar-dot"></span>Webhooks &amp; Events</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Operations</div>
+<a href="quota.html"><span class="sidebar-dot"></span>Quota &amp; Auto-Schedules</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Reference</div>
+<a href="readme.html"><span class="sidebar-dot"></span>Full README</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Live Links</div><a href="https://openwa-gateway-one.vercel.app" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Live Dashboard ↗</a><a href="https://openwa-gateway-one.vercel.app/api/docs" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Swagger API Docs ↗</a><a href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener"><span class="sidebar-dot"></span>GitHub Repo ↗</a></div>
+    </aside>
+
+    <main class="content">
+      
+<div class="callout">
+  <strong>Live Rendered README:</strong> This page dynamically fetches and formats the repository's <code>README.md</code> with rich typography, uniform 16:9 image tables, syntax blocks, and live <strong>Mermaid.js</strong> diagrams.
+</div>
+<article id="readme-mount" class="md-content">
+  <div class="loading-pill">Loading &amp; rendering README.md…</div>
+</article>
+
+<script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js"></script>
+<script>
+  (async () => {
+    const mount = document.getElementById('readme-mount');
+    try {
+      const resp = await fetch('./README.md?v=' + Date.now());
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      let md = await resp.text();
+      // Normalize relative links to ./README.md assets served from Pages root
+      md = md.replace(/src="\.\/docs\//g, 'src="docs/');
+      md = md.replace(/\(\.\/docs\//g, '(docs/');
+
+      marked.setOptions({ gfm: true, breaks: false });
+      const rawHtml = marked.parse(md);
+      mount.innerHTML = DOMPurify.sanitize(rawHtml, {
+        ADD_TAGS: ['p', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'details', 'summary', 'div', 'span'],
+        ADD_ATTR: ['align', 'width', 'height', 'src', 'alt', 'href', 'target', 'rel', 'class', 'id'],
+      });
+
+      // Make markdown links to repo docs open cleanly on GitHub if not local Pages HTML
+      mount.querySelectorAll('a[href]').forEach(a => {
+        const href = a.getAttribute('href') || '';
+        if (href.startsWith('./docs/') || href.startsWith('docs/')) {
+          if (href.endsWith('.md')) {
+            const clean = href.replace(/^\.\//, '');
+            a.setAttribute('href', 'https://github.com/Byte-Craftsman-Alpha/OpenWA/blob/main/' + clean);
+            a.setAttribute('target', '_blank');
+            a.setAttribute('rel', 'noopener');
+          }
+        }
+        if (href.startsWith('http')) {
+          a.setAttribute('target', '_blank');
+          a.setAttribute('rel', 'noopener');
+        }
+      });
+
+      // Wrap wide tables so they scroll cleanly on mobile
+      mount.querySelectorAll('table').forEach(tbl => {
+        if (!tbl.parentElement.classList.contains('table-wrap')) {
+          const wrap = document.createElement('div');
+          wrap.className = 'table-wrap';
+          tbl.before(wrap);
+          wrap.appendChild(tbl);
+        }
+      });
+
+      if (window.rebuildOpenWAToc) window.rebuildOpenWAToc();
+      if (window.__renderOpenWAMermaid) {
+        const theme = document.documentElement.getAttribute('data-theme') || 'dark';
+        await window.__renderOpenWAMermaid(theme);
+      }
+    } catch (err) {
+      mount.innerHTML = '<div class="callout warn"><strong>Could not load README.md:</strong> ' + String(err) + '</div>';
+    }
+  })();
+</script>
+
+      <nav class="pager" aria-label="Pagination"><a href="quota.html"><div class="pager-dir">← Previous</div><div class="pager-title">Quota &amp; Auto-Schedules</div></a><div></div></nav>
+      <footer class="site-footer">
+        <div>
+          Built &amp; maintained by <strong><a href="https://github.com/Byte-Craftsman-Alpha" target="_blank" rel="noopener">Aditya Chaudhari (@Byte-Craftsman-Alpha)</a></strong> · Upstream by <strong><a href="https://github.com/rmyndharis/OpenWA" target="_blank" rel="noopener">Yudhi Armyndharis (@rmyndharis)</a></strong>
+        </div>
+        <div>MIT License · OpenWA v0.41.2 Cloud Edition</div>
+      </footer>
+    </main>
+
+    <aside class="toc" aria-label="On this page">
+      <div class="toc-title">On This Page</div>
+      <div id="toc-links"></div>
+    </aside>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

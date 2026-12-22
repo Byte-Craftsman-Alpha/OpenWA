@@ -1,31 +1,124 @@
 <p align="center">
-  <img src="docs/logo/openwa_logo.webp" alt="OpenWA Logo" width="200"/>
-</p>
-
-<h1 align="center">OpenWA</h1>
-<p align="center">
-  <strong>Open Source WhatsApp API Gateway</strong>
+  <img src="docs/assets/hero-banner.jpg" alt="OpenWA Cloud — Serverless WhatsApp API Gateway" width="100%"/>
 </p>
 
 <p align="center">
-  <a href="#-features">Features</a> •
-  <a href="#-quick-start">Quick Start</a> •
-  <a href="#-storage">Storage</a> •
-  <a href="#-documentation">Docs</a> •
-  <a href="#-api-examples">API</a> •
-  <a href="#-contributing">Contributing</a>
+  <img src="docs/logo/openwa.svg" alt="OpenWA Logo" width="84" height="84"/>
+</p>
+
+<h1 align="center">OpenWA Cloud</h1>
+<p align="center">
+  <strong>Open Source WhatsApp API Gateway · Vercel Hobby + Supabase PostgreSQL Edition</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/rmyndharis/OpenWA/actions/workflows/ci.yml"><img src="https://github.com/rmyndharis/OpenWA/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"/></a>
+  <a href="https://byte-craftsman-alpha.github.io/OpenWA/">📖 <strong>Documentation Site</strong></a> •
+  <a href="https://openwa-gateway-one.vercel.app">🚀 <strong>Live Dashboard</strong></a> •
+  <a href="https://openwa-gateway-one.vercel.app/api/docs">🔌 <strong>Swagger API</strong></a> •
+  <a href="#-cloud-edition-quick-api">⚡ Quick API</a> •
+  <a href="#-architecture">🏗️ Architecture</a> •
+  <a href="#-owner--authors">👤 Authors</a>
+</p>
+
+<p align="center">
+  <a href="https://byte-craftsman-alpha.github.io/OpenWA/"><img src="https://img.shields.io/badge/Docs-GitHub_Pages-10B981?style=for-the-badge&logo=githubpages&logoColor=white" alt="GitHub Pages Docs"/></a>
+  <a href="https://openwa-gateway-one.vercel.app"><img src="https://img.shields.io/badge/Deploy-Vercel_Hobby-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Vercel"/></a>
+  <img src="https://img.shields.io/badge/Database-Supabase_PostgreSQL-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white" alt="Supabase"/>
+  <img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="MIT License"/>
+</p>
+
+<p align="center">
   <img src="https://img.shields.io/github/package-json/v/rmyndharis/OpenWA?label=version&color=blue" alt="Version"/>
-  <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License"/>
   <img src="https://img.shields.io/badge/node-22_LTS-brightgreen.svg" alt="Node"/>
   <img src="https://img.shields.io/github/package-json/dependency-version/rmyndharis/OpenWA/@nestjs/core?label=NestJS&color=red" alt="NestJS"/>
   <img src="https://img.shields.io/badge/docker-ready-blue.svg" alt="Docker"/>
   <img src="https://img.shields.io/github/package-json/dependency-version/rmyndharis/OpenWA/dev/typescript?label=TypeScript&color=3178C6" alt="TypeScript"/>
-  <a href="https://github.com/sponsors/rmyndharis"><img src="https://img.shields.io/badge/sponsor-GitHub-EA4AAA?logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"/></a>
 </p>
+
+---
+
+## 🖼️ Feature Showcase
+
+<table>
+  <tr>
+    <th align="center" width="33%">Messaging REST API</th>
+    <th align="center" width="33%">Number Check &amp; Groups</th>
+    <th align="center" width="33%">Webhooks &amp; Auto-Schedule</th>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="https://byte-craftsman-alpha.github.io/OpenWA/messaging.html">
+        <img src="docs/assets/feature-messaging.jpg" alt="Messaging REST API" width="320" height="180"/>
+      </a><br/>
+      Send text, images, videos, voice notes (PTT), and documents via HTTP.
+    </td>
+    <td align="center">
+      <a href="https://byte-craftsman-alpha.github.io/OpenWA/verification.html">
+        <img src="docs/assets/feature-verification.jpg" alt="Number Check and Groups" width="320" height="180"/>
+      </a><br/>
+      Verify numbers with country code, resolve LIDs, list groups &amp; chats.
+    </td>
+    <td align="center">
+      <a href="https://byte-craftsman-alpha.github.io/OpenWA/webhooks.html">
+        <img src="docs/assets/feature-webhooks.jpg" alt="Webhooks and Daily Auto-Schedule" width="320" height="180"/>
+      </a><br/>
+      HMAC-SHA256 signed events, retries &amp; 9 AM–9 PM IST scheduling.
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+  Client["Client App / Dashboard / n8n"] -->|HTTPS + X-API-Key| API["Vercel Fluid Compute API"]
+  API -->|"Tx Pooler (:6543)"| DB[("Supabase PostgreSQL<br/>Sessions · Auth · Messages · Queue")]
+  API -->|"POST /api/worker/power"| Scaler["Vercel Daemon Scaler"]
+  Scaler -.->|"9 AM–9 PM IST Schedule"| Worker["Vercel Daemon<br/>baileys-worker (1Gi)"]
+  Worker -->|"Poll & Lease Renewal (15s)"| DB
+  Worker <-->|"Multi-Device WebSocket"| WA["WhatsApp Servers"]
+  Worker -->|"HMAC-SHA256 Signed POST"| Hook["Your Webhook Endpoint"]
+```
+
+---
+
+## ⚡ Cloud Edition Quick API
+
+> Full interactive guides with cURL, JavaScript, and Python tabs live at **[byte-craftsman-alpha.github.io/OpenWA](https://byte-craftsman-alpha.github.io/OpenWA/)**.
+
+| Action | Method &amp; Endpoint | Docs |
+| --- | --- | --- |
+| Send text message | `POST /api/sessions/:id/messages/send-text` | [Guide →](https://byte-craftsman-alpha.github.io/OpenWA/messaging.html) |
+| Send image / video / audio / PDF | `POST /api/sessions/:id/messages/send-{image,video,audio,document}` | [Guide →](https://byte-craftsman-alpha.github.io/OpenWA/messaging.html) |
+| Verify WhatsApp number | `GET /api/sessions/:id/contacts/check/:phoneWithCountryCode` | [Guide →](https://byte-craftsman-alpha.github.io/OpenWA/verification.html) |
+| List participating groups | `GET /api/sessions/:id/groups?limit=50` | [Guide →](https://byte-craftsman-alpha.github.io/OpenWA/verification.html) |
+| Create signed webhook | `POST /api/sessions/:id/webhooks` | [Guide →](https://byte-craftsman-alpha.github.io/OpenWA/webhooks.html) |
+| Check quota &amp; toggle worker | `GET /api/worker/quota` · `POST /api/worker/power` | [Guide →](https://byte-craftsman-alpha.github.io/OpenWA/quota.html) |
+
+```bash
+# Send a text message
+curl -X POST "https://openwa-gateway-one.vercel.app/api/sessions/$SESSION_ID/messages/send-text" \
+  -H "X-API-Key: $OPENWA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"chatId":"918317023767@c.us","text":"Hello from OpenWA Cloud 🚀"}'
+
+# Verify a phone number (always include country code)
+curl -H "X-API-Key: $OPENWA_API_KEY" \
+  "https://openwa-gateway-one.vercel.app/api/sessions/$SESSION_ID/contacts/check/918317023767"
+```
+
+---
+
+## 👤 Owner &amp; Authors
+
+| Role | Name | Profile | Contribution |
+| --- | --- | --- | --- |
+| **Fork Owner &amp; Cloud Maintainer** | **Aditya Chaudhari** | [@Byte-Craftsman-Alpha](https://github.com/Byte-Craftsman-Alpha) · Gorakhpur | Vercel Hobby + Supabase Tx Pooler edition, `WorkerBridgeService`, 9 AM–9 PM IST auto-scheduler, 3-day keep-alive, GitHub Pages docs |
+| **Original Creator &amp; Author** | **Yudhi Armyndharis &amp; Contributors** | [@rmyndharis/OpenWA](https://github.com/rmyndharis/OpenWA) | Core NestJS API gateway, React dashboard, multi-engine adapters, plugins, SDKs &amp; MIT open-source foundation |
+
+---
 
 <p align="center">
   <a href="https://affiliates.wati.io/openwa"><img src="docs/sponsors/wati-banner.png" alt="Sponsored by Wati. Want to send WhatsApp without unofficial-client risks? Use Wati's Official WhatsApp API."/></a>
@@ -593,6 +686,6 @@ See [LICENSE](./LICENSE) for details.
 
 <br/>
 
-<sub>Made with ❤️ by <a href="https://github.com/rmyndharis">Yudhi Armyndharis</a> and the OpenWA Community</sub>
+<sub>Cloud Edition maintained by <a href="https://github.com/Byte-Craftsman-Alpha">Aditya Chaudhari (@Byte-Craftsman-Alpha)</a> · Original project by <a href="https://github.com/rmyndharis">Yudhi Armyndharis</a> and the OpenWA Community</sub>
 
 </div>

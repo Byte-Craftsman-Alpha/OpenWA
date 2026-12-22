@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenWA Cloud Docs — OpenWA Cloud Docs</title>
+  <meta name="description" content="Self-hosted WhatsApp API Gateway on Vercel + Supabase" />
+  <link rel="icon" type="image/svg+xml" href="docs/logo/openwa.svg" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Toggle navigation">☰ Menu</button>
+      <a class="brand" href="index.html">
+        <img src="docs/logo/openwa.svg" alt="OpenWA Logo" width="32" height="32" />
+        <span>OpenWA</span>
+        <span class="brand-badge">Cloud Docs</span>
+      </a>
+    </div>
+    <nav class="topbar-nav" aria-label="Primary">
+      <a href="index.html">Overview</a>
+      <a href="quickstart.html">Quick Start</a>
+      <a href="messaging.html">Messages</a>
+      <a href="verification.html">Verification</a>
+      <a href="webhooks.html">Webhooks</a>
+      <a href="quota.html">Quota</a>
+      <a href="readme.html">README</a>
+    </nav>
+    <div class="topbar-actions">
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme">☀️ Light</button>
+      <a class="icon-btn" href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Documentation Navigation">
+      <div class="sidebar-group"><div class="sidebar-label">Getting Started</div>
+<a href="index.html"><span class="sidebar-dot"></span>Overview</a>
+<a href="quickstart.html"><span class="sidebar-dot"></span>Quick Start &amp; Deploy</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">API Reference</div>
+<a href="messaging.html"><span class="sidebar-dot"></span>Sending Messages API</a>
+<a href="verification.html"><span class="sidebar-dot"></span>Number Check &amp; Groups</a>
+<a href="webhooks.html"><span class="sidebar-dot"></span>Webhooks &amp; Events</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Operations</div>
+<a href="quota.html"><span class="sidebar-dot"></span>Quota &amp; Auto-Schedules</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Reference</div>
+<a href="readme.html"><span class="sidebar-dot"></span>Full README</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Live Links</div><a href="https://openwa-gateway-one.vercel.app" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Live Dashboard ↗</a><a href="https://openwa-gateway-one.vercel.app/api/docs" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Swagger API Docs ↗</a><a href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener"><span class="sidebar-dot"></span>GitHub Repo ↗</a></div>
+    </aside>
+
+    <main class="content">
+      
+<section class="hero">
+  <div class="hero-media">
+    <img src="docs/assets/hero-banner.jpg" alt="OpenWA Cloud serverless WhatsApp API architecture banner" width="1344" height="756" />
+  </div>
+  <div class="hero-body">
+    <div class="hero-eyebrow">⚡ Vercel Hobby + Supabase PostgreSQL · MIT Open Source</div>
+    <h1>OpenWA Cloud Documentation</h1>
+    <p>Self-host a full-featured WhatsApp HTTP API Gateway with a persistent Baileys worker daemon, Supabase Postgres storage, automated 9 AM–9 PM IST scheduling, real-time webhooks, and a modern React Dashboard.</p>
+    <div class="hero-cta">
+      <a class="btn btn-primary" href="quickstart.html">Get Started →</a>
+      <a class="btn btn-secondary" href="messaging.html">Explore API Reference</a>
+      <a class="btn btn-secondary" href="readme.html">View Full README</a>
+    </div>
+  </div>
+</section>
+
+<div class="kpi-grid">
+  <div class="kpi"><div class="kpi-val">~2s</div><div class="kpi-label">API → WhatsApp Round-Trip</div></div>
+  <div class="kpi"><div class="kpi-val">12h/day</div><div class="kpi-label">Auto 9 AM–9 PM IST Uptime</div></div>
+  <div class="kpi"><div class="kpi-val">420h</div><div class="kpi-label">Free Monthly Hobby Quota</div></div>
+  <div class="kpi"><div class="kpi-val">30/30</div><div class="kpi-label">RLS-Secured Postgres Tables</div></div>
+</div>
+
+<h2>Visual Feature Tour</h2>
+<p>Every core workflow is bridged cleanly between Vercel serverless Functions and the persistent <code>baileys-worker</code> daemon over Supabase PostgreSQL.</p>
+
+<div class="gallery-grid">
+  <a class="gallery-card" href="messaging.html">
+    <img src="docs/assets/feature-messaging.jpg" alt="Sending WhatsApp text and media messages via REST API" width="1344" height="756" />
+    <div class="gallery-card-body">
+      <h4>Messaging REST API</h4>
+      <p>Send text, images, videos, voice notes (PTT), and documents with multi-language examples and automatic persistence.</p>
+    </div>
+  </a>
+  <a class="gallery-card" href="verification.html">
+    <img src="docs/assets/feature-verification.jpg" alt="WhatsApp number verification, LID lookup, and group management" width="1344" height="756" />
+    <div class="gallery-card-body">
+      <h4>Number Check &amp; Groups</h4>
+      <p>Verify WhatsApp registration with country code, resolve privacy LIDs, inspect groups, chats, and profile pictures.</p>
+    </div>
+  </a>
+  <a class="gallery-card" href="webhooks.html">
+    <img src="docs/assets/feature-webhooks.jpg" alt="Real-time signed webhooks and daily 9AM-9PM IST scheduling" width="1344" height="756" />
+    <div class="gallery-card-body">
+      <h4>Webhooks &amp; Auto-Schedule</h4>
+      <p>HMAC-SHA256 signed real-time events with retries, paired with daily 9–9 IST auto ON/OFF and Supabase keep-alive.</p>
+    </div>
+  </a>
+</div>
+
+<h2>System Architecture</h2>
+<p>Vercel Functions serve the REST API and React Dashboard globally with zero cold-socket drift, while the <code>baileys-worker</code> daemon holds the persistent multi-device WhatsApp WebSocket and syncs auth keys, commands, messages, and leases through Supabase.</p>
+
+<div class="mermaid-card">
+  <div class="mermaid">
+flowchart LR
+  Client["Client App / Dashboard / n8n"] -->|HTTPS + X-API-Key| Edge["Vercel Edge &amp; API Functions"]
+  Edge -->|"Tx Pooler (:6543)"| DB[("Supabase PostgreSQL<br/>Sessions · Auth · Messages · Queue")]
+  Edge -->|"POST /api/worker/power"| VercelAPI["Vercel Daemon Scaler"]
+  VercelAPI -.->|"9 AM–9 PM IST Schedule"| Worker["Vercel Daemon<br/>baileys-worker (1Gi)"]
+  Worker -->|"Poll &amp; Renew Lease (15s)"| DB
+  Worker <-->|"Multi-Device WebSocket"| WA["WhatsApp Servers"]
+  Worker -->|"HMAC-SHA256 Signed POST"| Hook["Your Webhook Endpoint"]
+  </div>
+</div>
+
+<h2>Documentation Map</h2>
+<div class="card-grid">
+  <a class="card" href="quickstart.html"><h4>🚀 Quick Start &amp; Deployment</h4><p>Environment variables, Supabase Tx Pooler setup, API key auth, and running on Vercel Hobby or Docker.</p></a>
+  <a class="card" href="messaging.html"><h4>💬 Sending Messages API</h4><p>Copy-paste cURL, JavaScript, and Python snippets for text, images, videos, voice notes, and documents.</p></a>
+  <a class="card" href="verification.html"><h4>✅ Number Verification &amp; Groups</h4><p>Check registered phone numbers, resolve LIDs, fetch profile pictures, and list chats, contacts, and groups.</p></a>
+  <a class="card" href="webhooks.html"><h4>🔔 Webhooks &amp; Real-Time Events</h4><p>Subscribe to incoming/outgoing events, verify HMAC signatures, inspect headers, and test live deliveries.</p></a>
+  <a class="card" href="quota.html"><h4>⏱️ Quota, Schedules &amp; Keep-Alive</h4><p>Stay inside Vercel's 420 GB-hr/mo free tier with automated 9 AM–9 PM IST uptime and 3-day DB keep-alive.</p></a>
+  <a class="card" href="readme.html"><h4>📄 Full Repository README</h4><p>Read the complete upstream + cloud edition README rendered cleanly with Mermaid diagrams and live TOC.</p></a>
+</div>
+
+<h2>Owner &amp; Author Credits</h2>
+<div class="author-grid">
+  <div class="author-card">
+    <img src="https://avatars.githubusercontent.com/u/87667895?v=4" alt="Aditya Chaudhari" width="56" height="56" />
+    <div>
+      <h4>Aditya Chaudhari</h4>
+      <div class="author-role">Fork Owner &amp; Cloud Edition Author</div>
+      <p>Vercel + Supabase hybrid architecture, WorkerBridge, 9–9 IST auto-scheduler, keep-alive &amp; docs · <a href="https://github.com/Byte-Craftsman-Alpha" target="_blank" rel="noopener">@Byte-Craftsman-Alpha</a> · Gorakhpur</p>
+    </div>
+  </div>
+  <div class="author-card">
+    <img src="docs/logo/openwa_logo.png" alt="OpenWA Upstream" width="56" height="56" />
+    <div>
+      <h4>Yudhi Armyndharis &amp; Contributors</h4>
+      <div class="author-role">Original OpenWA Creator</div>
+      <p>Core NestJS gateway, React dashboard, plugin architecture, SDKs &amp; multi-engine adapter layer · <a href="https://github.com/rmyndharis/OpenWA" target="_blank" rel="noopener">@rmyndharis/OpenWA</a> · MIT</p>
+    </div>
+  </div>
+</div>
+
+      <nav class="pager" aria-label="Pagination"><div></div><a class="next" href="quickstart.html"><div class="pager-dir">Next →</div><div class="pager-title">Quick Start &amp; Deploy</div></a></nav>
+      <footer class="site-footer">
+        <div>
+          Built &amp; maintained by <strong><a href="https://github.com/Byte-Craftsman-Alpha" target="_blank" rel="noopener">Aditya Chaudhari (@Byte-Craftsman-Alpha)</a></strong> · Upstream by <strong><a href="https://github.com/rmyndharis/OpenWA" target="_blank" rel="noopener">Yudhi Armyndharis (@rmyndharis)</a></strong>
+        </div>
+        <div>MIT License · OpenWA v0.41.2 Cloud Edition</div>
+      </footer>
+    </main>
+
+    <aside class="toc" aria-label="On this page">
+      <div class="toc-title">On This Page</div>
+      <div id="toc-links"></div>
+    </aside>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>
