@@ -69,12 +69,12 @@
 <div class="mermaid-card">
   <div class="mermaid">
 stateDiagram-v2
-  [*] --> Running: 09:00 AM IST Auto-Start (Schedule)
-  Running --> Stopped: 09:00 PM IST Auto-Stop (Schedule)
-  Stopped --> Running: Dashboard Manual ON (Testing)
-  Running --> Stopped: Dashboard Manual OFF (Save Quota)
-  Stopped --> Stopped: API returns fast 503 for live WA calls
-  Running --> Running: Heartbeat + Lease Renewal every 15s
+  [*] --&gt; Running: 09:00 AM IST Auto-Start (Schedule)
+  Running --&gt; Stopped: 09:00 PM IST Auto-Stop (Schedule)
+  Stopped --&gt; Running: Dashboard Manual ON (Testing)
+  Running --&gt; Stopped: Dashboard Manual OFF (Save Quota)
+  Stopped --&gt; Stopped: API returns fast 503 for live WA calls
+  Running --&gt; Running: Heartbeat + Lease Renewal every 15s
   </div>
 </div>
 

@@ -123,15 +123,15 @@ sequenceDiagram
   participant DB as Supabase Queue
   participant W as baileys-worker
   participant WA as WhatsApp Servers
-  App->>API: GET /contacts/check/918317023767
-  API->>DB: Check worker heartbeat (fail-fast if OFF)
-  API->>DB: Insert check_number command
-  W->>DB: Poll command (FOR UPDATE SKIP LOCKED)
-  W->>WA: sock.onWhatsApp("918317023767")
-  WA-->>W: exists: true, jid, lid
-  W->>DB: Save completed result (@c.us normalized)
-  API->>DB: Return result (~1.6–2.2s total)
-  API-->>App: 200 OK { exists: true, whatsappId }
+  App-&gt;&gt;API: GET /contacts/check/918317023767
+  API-&gt;&gt;DB: Check worker heartbeat (fail-fast if OFF)
+  API-&gt;&gt;DB: Insert check_number command
+  W-&gt;&gt;DB: Poll command (FOR UPDATE SKIP LOCKED)
+  W-&gt;&gt;WA: sock.onWhatsApp("918317023767")
+  WA--&gt;&gt;W: exists: true, jid, lid
+  W-&gt;&gt;DB: Save completed result (@c.us normalized)
+  API-&gt;&gt;DB: Return result (~1.6–2.2s total)
+  API--&gt;&gt;App: 200 OK { exists: true, whatsappId }
   </div>
 </div>
 

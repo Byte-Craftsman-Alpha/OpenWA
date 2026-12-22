@@ -111,13 +111,13 @@
 <div class="mermaid-card">
   <div class="mermaid">
 flowchart LR
-  Client["Client App / Dashboard / n8n"] -->|HTTPS + X-API-Key| Edge["Vercel Edge &amp; API Functions"]
-  Edge -->|"Tx Pooler (:6543)"| DB[("Supabase PostgreSQL<br/>Sessions · Auth · Messages · Queue")]
-  Edge -->|"POST /api/worker/power"| VercelAPI["Vercel Daemon Scaler"]
-  VercelAPI -.->|"9 AM–9 PM IST Schedule"| Worker["Vercel Daemon<br/>baileys-worker (1Gi)"]
-  Worker -->|"Poll &amp; Renew Lease (15s)"| DB
-  Worker <-->|"Multi-Device WebSocket"| WA["WhatsApp Servers"]
-  Worker -->|"HMAC-SHA256 Signed POST"| Hook["Your Webhook Endpoint"]
+  Client["Client App / Dashboard / n8n"] --&gt;|HTTPS + X-API-Key| Edge["Vercel Edge &amp; API Functions"]
+  Edge --&gt;|"Tx Pooler (:6543)"| DB[("Supabase PostgreSQL&lt;br/&gt;Sessions · Auth · Messages · Queue")]
+  Edge --&gt;|"POST /api/worker/power"| VercelAPI["Vercel Daemon Scaler"]
+  VercelAPI -.-&gt;|"9 AM–9 PM IST Schedule"| Worker["Vercel Daemon&lt;br/&gt;baileys-worker (1Gi)"]
+  Worker --&gt;|"Poll &amp; Renew Lease (15s)"| DB
+  Worker &lt;--&gt;|"Multi-Device WebSocket"| WA["WhatsApp Servers"]
+  Worker --&gt;|"HMAC-SHA256 Signed POST"| Hook["Your Webhook Endpoint"]
   </div>
 </div>
 
