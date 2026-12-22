@@ -367,50 +367,115 @@ async function persistMessageRow(params: {
   }
 }
 
+function parseStringArray(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.filter((x): x is string => typeof x === 'string');
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) return parsed.filter((x): x is string => typeof x === 'string');
+    } catch {
+      return raw
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+    }
+  }
+  return [];
+}
+
+function parseHeaderMap(raw: unknown): Record<string, string> {
+  let obj: unknown = raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      obj = JSON.parse(raw) as unknown;
+    } catch {
+      return {};
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    const lower = k.toLowerCase();
+    // Never let custom headers override system identity/signature/content headers.
+    if (lower === 'content-type' || lower.startsWith('x-openwa-') || lower === 'user-agent') continue;
+    if (typeof v === 'string') out[k] = v;
+  }
+  return out;
+}
+
+async function deliverWebhookWithRetry(
+  wh: { id: string; url: string; secret: string | null; headers: unknown; retryCount: number | null },
+  event: string,
+  body: string,
+  idempotencyKey: string,
+  deliveryId: string,
+): Promise<void> {
+  const customHeaders = parseHeaderMap(wh.headers);
+  const maxRetries = Math.min(Math.max(Number(wh.retryCount ?? 0), 0), 3);
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const headers: Record<string, string> = {
+      ...customHeaders,
+      'Content-Type': 'application/json',
+      'X-OpenWA-Event': event,
+      'X-OpenWA-Idempotency-Key': idempotencyKey,
+      'X-OpenWA-Delivery-Id': deliveryId,
+      'X-OpenWA-Retry-Count': String(attempt),
+    };
+    if (wh.secret) {
+      const sig = createHmac('sha256', wh.secret).update(body).digest('hex');
+      headers['X-OpenWA-Signature'] = `sha256=${sig}`;
+    }
+
+    try {
+      const resp = await fetch(wh.url, {
+        method: 'POST',
+        headers,
+        body,
+        signal: AbortSignal.timeout(10_000),
+      });
+      await pool
+        .query(`UPDATE ${T_WEBHOOKS} SET "lastTriggeredAt" = NOW() WHERE "id" = $1`, [wh.id])
+        .catch(() => undefined);
+      if (resp.ok) return;
+      logger.warn({ webhookId: wh.id, status: resp.status, event, attempt }, 'Webhook returned non-2xx');
+      if (resp.status < 500 || attempt === maxRetries) return;
+    } catch (err) {
+      logger.warn({ webhookId: wh.id, event, attempt, err: String(err) }, 'Webhook dispatch failed');
+      if (attempt === maxRetries) return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+  }
+}
+
 async function dispatchWebhooks(sessionId: string, event: string, data: Record<string, unknown>): Promise<void> {
   try {
     const res = await pool.query<{
       id: string;
       url: string;
-      events: string[];
+      events: unknown;
       secret: string | null;
-      headers: Record<string, string> | null;
-    }>(`SELECT "id", "url", "events", "secret", "headers" FROM ${T_WEBHOOKS} WHERE "sessionId" = $1 AND "active" = true`, [
-      sessionId,
-    ]);
+      headers: unknown;
+      retryCount: number | null;
+    }>(
+      `SELECT "id", "url", "events", "secret", "headers", "retryCount" FROM ${T_WEBHOOKS} WHERE "sessionId" = $1 AND "active" = true`,
+      [sessionId],
+    );
 
-    const body = JSON.stringify({ event, sessionId, timestamp: new Date().toISOString(), data });
     for (const wh of res.rows) {
-      const events = Array.isArray(wh.events) ? wh.events : [];
+      const events = parseStringArray(wh.events);
       if (!events.includes(event) && !events.includes('*')) continue;
-
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-OpenWA-Event': event,
-        ...(wh.headers && typeof wh.headers === 'object' ? wh.headers : {}),
-      };
-      if (wh.secret) {
-        const sig = createHmac('sha256', wh.secret).update(body).digest('hex');
-        headers['X-OpenWA-Signature'] = `sha256=${sig}`;
-      }
-
-      fetch(wh.url, {
-        method: 'POST',
-        headers,
-        body,
-        signal: AbortSignal.timeout(10_000),
-      })
-        .then(async resp => {
-          await pool
-            .query(`UPDATE ${T_WEBHOOKS} SET "lastTriggeredAt" = NOW() WHERE "id" = $1`, [wh.id])
-            .catch(() => undefined);
-          if (!resp.ok) {
-            logger.warn({ webhookId: wh.id, status: resp.status, event }, 'Webhook returned non-2xx');
-          }
-        })
-        .catch(err => {
-          logger.warn({ webhookId: wh.id, event, err: String(err) }, 'Webhook dispatch failed');
-        });
+      const deliveryId = randomUUID();
+      const idempotencyKey = `${sessionId}:${event}:${String(data.id || deliveryId)}`;
+      const body = JSON.stringify({
+        event,
+        sessionId,
+        timestamp: new Date().toISOString(),
+        deliveryId,
+        idempotencyKey,
+        data,
+      });
+      void deliverWebhookWithRetry(wh, event, body, idempotencyKey, deliveryId);
     }
   } catch (err) {
     logger.warn({ sessionId, event, err: String(err) }, 'Webhook lookup failed');
@@ -548,10 +613,12 @@ async function startSession(sessionId: string): Promise<ManagedSession> {
       });
 
       if (!fromMe && type === 'notify') {
+        const neutralChatId = toNeutralJid(chatId);
+        const neutralFrom = toNeutralJid(key.participant || chatId);
         await dispatchWebhooks(sessionId, 'message.received', {
           id: key.id,
-          chatId,
-          from: key.participant || chatId,
+          chatId: neutralChatId,
+          from: neutralFrom,
           pushName: msg.pushName || null,
           body,
           timestamp: ts,
@@ -669,7 +736,16 @@ async function executeCommand(cmd: CommandRow): Promise<Record<string, unknown>>
         status: 'sent',
       });
       await updateSessionRow(sessionId, { status: 'ready', lastActiveAt: new Date() });
-      return { id: waMessageId, to: toNeutralJid(to), status: 'sent', timestamp };
+      const neutralTo = toNeutralJid(to);
+      await dispatchWebhooks(sessionId, 'message.sent', {
+        id: waMessageId,
+        chatId: neutralTo,
+        to: neutralTo,
+        body: text,
+        type: 'text',
+        timestamp,
+      });
+      return { id: waMessageId, to: neutralTo, status: 'sent', timestamp };
     }
 
     case 'send_media': {
@@ -709,7 +785,16 @@ async function executeCommand(cmd: CommandRow): Promise<Record<string, unknown>>
         status: 'sent',
       });
       await updateSessionRow(sessionId, { status: 'ready', lastActiveAt: new Date() });
-      return { id: waMessageId, to: toNeutralJid(to), status: 'sent', mediaType, timestamp };
+      const neutralTo = toNeutralJid(to);
+      await dispatchWebhooks(sessionId, 'message.sent', {
+        id: waMessageId,
+        chatId: neutralTo,
+        to: neutralTo,
+        body: caption || '',
+        type: mediaType,
+        timestamp,
+      });
+      return { id: waMessageId, to: neutralTo, status: 'sent', mediaType, timestamp };
     }
 
     case 'check_number': {
@@ -719,7 +804,9 @@ async function executeCommand(cmd: CommandRow): Promise<Record<string, unknown>>
       const s = sessions.get(sessionId);
       if (!s || s.status !== 'ready') throw new Error(`Session ${sessionId} is not ready`);
       const results = await s.sock.onWhatsApp(raw);
-      const entry = Array.isArray(results) ? results[0] : undefined;
+      const entry = (Array.isArray(results) ? results[0] : undefined) as
+        | { exists?: boolean; jid?: string; lid?: unknown }
+        | undefined;
       if (!entry || !entry.exists) {
         return { exists: false, whatsappId: null, jid: null, lid: null };
       }
@@ -735,8 +822,23 @@ async function executeCommand(cmd: CommandRow): Promise<Record<string, unknown>>
       const s = sessions.get(sessionId);
       if (!s || s.status !== 'ready') throw new Error(`Session ${sessionId} is not ready`);
       const results = await s.sock.onWhatsApp(raw);
-      const entry = Array.isArray(results) ? results[0] : undefined;
-      const lid = entry && typeof entry.lid === 'string' && entry.lid ? entry.lid : null;
+      const entry = (Array.isArray(results) ? results[0] : undefined) as
+        | { exists?: boolean; jid?: string; lid?: unknown }
+        | undefined;
+      let lid = entry && typeof entry.lid === 'string' && entry.lid ? entry.lid : null;
+      if (!lid) {
+        try {
+          const lidRepo = (
+            s.sock as unknown as {
+              signalRepository?: { lidMapping?: { getLIDForPN?: (pn: string) => Promise<string | null | undefined> } };
+            }
+          ).signalRepository?.lidMapping;
+          const mapped = await lidRepo?.getLIDForPN?.(entry?.jid || `${raw}@s.whatsapp.net`);
+          if (typeof mapped === 'string' && mapped) lid = mapped;
+        } catch {
+          /* ignore */
+        }
+      }
       return { lid };
     }
 

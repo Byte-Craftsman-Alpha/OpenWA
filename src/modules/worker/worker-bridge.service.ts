@@ -39,6 +39,18 @@ export class WorkerBridgeService {
     timeoutMs = 20_000,
   ): Promise<Record<string, unknown>> {
     const schema = this.schema();
+    // Fail fast when the background daemon is powered off instead of hanging for 20-30s.
+    const hb = (await this.dataSource.query(
+      `SELECT status FROM "${schema}"."openwa_worker_heartbeats"
+       WHERE status = 'online' AND updated_at > NOW() - INTERVAL '90 seconds'
+       LIMIT 1`,
+    )) as Array<{ status: string }>;
+    if (hb.length === 0) {
+      throw new ServiceUnavailableException(
+        'WhatsApp worker is currently OFF (daily schedule: 9 AM–9 PM IST). Turn it ON from the Dashboard to use this feature.',
+      );
+    }
+
     const id = randomUUID();
     await this.dataSource.query(
       `INSERT INTO "${schema}"."openwa_worker_commands" (id, session_id, type, payload, status)
