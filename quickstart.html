@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quick Start &amp; Deploy — OpenWA Cloud Docs</title>
+  <meta name="description" content="Deploy OpenWA on Vercel Hobby + Supabase PostgreSQL" />
+  <link rel="icon" type="image/svg+xml" href="docs/logo/openwa.svg" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Toggle navigation">☰ Menu</button>
+      <a class="brand" href="index.html">
+        <img src="docs/logo/openwa.svg" alt="OpenWA Logo" width="32" height="32" />
+        <span>OpenWA</span>
+        <span class="brand-badge">Cloud Docs</span>
+      </a>
+    </div>
+    <nav class="topbar-nav" aria-label="Primary">
+      <a href="index.html">Overview</a>
+      <a href="quickstart.html">Quick Start</a>
+      <a href="messaging.html">Messages</a>
+      <a href="verification.html">Verification</a>
+      <a href="webhooks.html">Webhooks</a>
+      <a href="quota.html">Quota</a>
+      <a href="readme.html">README</a>
+    </nav>
+    <div class="topbar-actions">
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme">☀️ Light</button>
+      <a class="icon-btn" href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Documentation Navigation">
+      <div class="sidebar-group"><div class="sidebar-label">Getting Started</div>
+<a href="index.html"><span class="sidebar-dot"></span>Overview</a>
+<a href="quickstart.html"><span class="sidebar-dot"></span>Quick Start &amp; Deploy</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">API Reference</div>
+<a href="messaging.html"><span class="sidebar-dot"></span>Sending Messages API</a>
+<a href="verification.html"><span class="sidebar-dot"></span>Number Check &amp; Groups</a>
+<a href="webhooks.html"><span class="sidebar-dot"></span>Webhooks &amp; Events</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Operations</div>
+<a href="quota.html"><span class="sidebar-dot"></span>Quota &amp; Auto-Schedules</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Reference</div>
+<a href="readme.html"><span class="sidebar-dot"></span>Full README</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Live Links</div><a href="https://openwa-gateway-one.vercel.app" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Live Dashboard ↗</a><a href="https://openwa-gateway-one.vercel.app/api/docs" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Swagger API Docs ↗</a><a href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener"><span class="sidebar-dot"></span>GitHub Repo ↗</a></div>
+    </aside>
+
+    <main class="content">
+      
+<h1 class="page-title">Quick Start &amp; Deployment</h1>
+<p class="page-lead">Connect to your live OpenWA Cloud instance in 60 seconds, or self-host the exact same stack on your own Vercel Hobby + Supabase Free Tier account.</p>
+
+<h2>Base URL &amp; Authentication</h2>
+<p>Every API endpoint (except <code>/api/health</code>, <code>/api/health/ready</code>, and <code>/api/docs</code>) requires an API key passed in the <code>X-API-Key</code> header.</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Resource</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Live Gateway URL</strong></td><td><code>https://openwa-gateway-one.vercel.app</code></td></tr>
+      <tr><td><strong>Interactive Swagger UI</strong></td><td><a href="https://openwa-gateway-one.vercel.app/api/docs" target="_blank" rel="noopener">https://openwa-gateway-one.vercel.app/api/docs</a></td></tr>
+      <tr><td><strong>Health Check</strong></td><td><code>GET https://openwa-gateway-one.vercel.app/api/health/ready</code></td></tr>
+      <tr><td><strong>Auth Header</strong></td><td><code>X-API-Key: owa_k1_your_api_key_here</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="code-wrap"><div class="code-header"><span>bash — Verify API health &amp; list active sessions</span><button class="copy-btn" type="button">Copy</button></div><pre><code>curl -s &quot;https://openwa-gateway-one.vercel.app/api/health/ready&quot;
+
+curl -s -H &quot;X-API-Key: $OPENWA_API_KEY&quot; \
+  &quot;https://openwa-gateway-one.vercel.app/api/sessions&quot;</code></pre></div>
+
+<h2>Session Lifecycle</h2>
+<p>Sessions are persisted in Supabase and executed inside the persistent <code>baileys-worker</code> daemon. Auth credentials live in <code>openwa_baileys_auth</code> so your session survives restarts without re-scanning QR codes.</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
+    <tbody>
+      <tr><td><span class="method post">POST</span></td><td><code>/api/sessions</code></td><td>Create a new named WhatsApp session</td></tr>
+      <tr><td><span class="method post">POST</span></td><td><code>/api/sessions/:id/start</code></td><td>Boot session on <code>baileys-worker</code></td></tr>
+      <tr><td><span class="method get">GET</span></td><td><code>/api/sessions/:id/qr</code></td><td>Fetch QR code data URL for linking</td></tr>
+      <tr><td><span class="method post">POST</span></td><td><code>/api/sessions/:id/stop</code></td><td>Disconnect socket (keeps credentials)</td></tr>
+      <tr><td><span class="method post">POST</span></td><td><code>/api/sessions/:id/logout</code></td><td>Unlink device &amp; clear Postgres auth</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Required Vercel Environment Variables</h2>
+<div class="callout warn">
+  <strong>Use Supabase Transaction Pooler (<code>:6543</code>):</strong> Free-tier Session Pooler (<code>:5432</code>) caps at 15 total clients and triggers <code>EMAXCONNSESSION</code> timeouts under serverless traffic. Always point Vercel's <code>DATABASE_URL</code> to port <code>6543</code>.
+</div>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Variable</th><th>Recommended Value</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td><code>DATABASE_URL</code></td><td><code>postgresql://...@aws-2-us-east-1.pooler.supabase.com:6543/postgres</code></td><td>Supabase Tx Pooler (200+ clients)</td></tr>
+      <tr><td><code>DATABASE_SKIP_ADVISORY_LOCK</code></td><td><code>true</code></td><td>Required for Transaction Pooler</td></tr>
+      <tr><td><code>DATABASE_POOL_SIZE</code></td><td><code>3</code></td><td>Lightweight per-lambda pool</td></tr>
+      <tr><td><code>ENGINE_TYPE</code></td><td><code>baileys</code></td><td>Low-RAM WebSocket engine (~120 MB)</td></tr>
+      <tr><td><code>BAILEYS_AUTH_STORE</code></td><td><code>postgres</code></td><td>Persists linked creds across restarts</td></tr>
+      <tr><td><code>REDIS_ENABLED</code> / <code>QUEUE_ENABLED</code></td><td><code>false</code></td><td>No paid Redis required on Hobby</td></tr>
+      <tr><td><code>VITE_DISABLE_WEBSOCKET</code></td><td><code>true</code></td><td>Prevents serverless WS reconnect loops</td></tr>
+      <tr><td><code>API_MASTER_KEY</code></td><td><code>owa_k1_...</code></td><td>Bootstrap admin API key</td></tr>
+      <tr><td><code>CRON_SECRET</code></td><td>random 64-hex string</td><td>Protects auto-start/stop/keepalive routes</td></tr>
+      <tr><td><code>VERCEL_TOKEN</code></td><td><code>vcp_...</code></td><td>Lets dashboard toggle daemon ON/OFF</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Deployment Checklist</h2>
+<ol>
+  <li>Fork <code>Byte-Craftsman-Alpha/OpenWA</code> and import it into Vercel.</li>
+  <li>Create a Supabase Free Tier project and run migrations.</li>
+  <li>Set the environment variables above in Vercel Production settings.</li>
+  <li>Verify RLS is enabled on all 30 <code>public</code> tables for database security.</li>
+  <li>Open your dashboard, click <strong>Worker ON</strong>, create a session, and scan the QR code from WhatsApp → Linked Devices.</li>
+</ol>
+
+      <nav class="pager" aria-label="Pagination"><a href="index.html"><div class="pager-dir">← Previous</div><div class="pager-title">Overview</div></a><a class="next" href="messaging.html"><div class="pager-dir">Next →</div><div class="pager-title">Sending Messages API</div></a></nav>
+      <footer class="site-footer">
+        <div>
+          Built &amp; maintained by <strong><a href="https://github.com/Byte-Craftsman-Alpha" target="_blank" rel="noopener">Aditya Chaudhari (@Byte-Craftsman-Alpha)</a></strong> · Upstream by <strong><a href="https://github.com/rmyndharis/OpenWA" target="_blank" rel="noopener">Yudhi Armyndharis (@rmyndharis)</a></strong>
+        </div>
+        <div>MIT License · OpenWA v0.41.2 Cloud Edition</div>
+      </footer>
+    </main>
+
+    <aside class="toc" aria-label="On this page">
+      <div class="toc-title">On This Page</div>
+      <div id="toc-links"></div>
+    </aside>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

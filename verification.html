@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Number Check &amp; Groups — OpenWA Cloud Docs</title>
+  <meta name="description" content="Verify WhatsApp numbers, resolve LIDs, list groups, chats &amp; contacts" />
+  <link rel="icon" type="image/svg+xml" href="docs/logo/openwa.svg" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Toggle navigation">☰ Menu</button>
+      <a class="brand" href="index.html">
+        <img src="docs/logo/openwa.svg" alt="OpenWA Logo" width="32" height="32" />
+        <span>OpenWA</span>
+        <span class="brand-badge">Cloud Docs</span>
+      </a>
+    </div>
+    <nav class="topbar-nav" aria-label="Primary">
+      <a href="index.html">Overview</a>
+      <a href="quickstart.html">Quick Start</a>
+      <a href="messaging.html">Messages</a>
+      <a href="verification.html">Verification</a>
+      <a href="webhooks.html">Webhooks</a>
+      <a href="quota.html">Quota</a>
+      <a href="readme.html">README</a>
+    </nav>
+    <div class="topbar-actions">
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme">☀️ Light</button>
+      <a class="icon-btn" href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Documentation Navigation">
+      <div class="sidebar-group"><div class="sidebar-label">Getting Started</div>
+<a href="index.html"><span class="sidebar-dot"></span>Overview</a>
+<a href="quickstart.html"><span class="sidebar-dot"></span>Quick Start &amp; Deploy</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">API Reference</div>
+<a href="messaging.html"><span class="sidebar-dot"></span>Sending Messages API</a>
+<a href="verification.html"><span class="sidebar-dot"></span>Number Check &amp; Groups</a>
+<a href="webhooks.html"><span class="sidebar-dot"></span>Webhooks &amp; Events</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Operations</div>
+<a href="quota.html"><span class="sidebar-dot"></span>Quota &amp; Auto-Schedules</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Reference</div>
+<a href="readme.html"><span class="sidebar-dot"></span>Full README</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Live Links</div><a href="https://openwa-gateway-one.vercel.app" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Live Dashboard ↗</a><a href="https://openwa-gateway-one.vercel.app/api/docs" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Swagger API Docs ↗</a><a href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener"><span class="sidebar-dot"></span>GitHub Repo ↗</a></div>
+    </aside>
+
+    <main class="content">
+      
+<h1 class="page-title">Number Check, Contacts &amp; Groups</h1>
+<p class="page-lead">Validate phone numbers before sending, resolve WhatsApp privacy LIDs, fetch profile pictures, and enumerate real-time groups, chats, and contacts.</p>
+
+<div class="hero" style="margin-bottom: 24px;">
+  <div class="hero-media" style="aspect-ratio: 16 / 6;">
+    <img src="docs/assets/feature-verification.jpg" alt="OpenWA number verification and group management" width="1344" height="756" />
+  </div>
+</div>
+
+<h2>Verify WhatsApp Number</h2>
+<p><span class="method get">GET</span> <code>/api/sessions/:sessionId/contacts/check/:number</code></p>
+
+<div class="callout warn">
+  <strong>Always include the country code!</strong> Query <code>918787006672</code> instead of <code>8787006672</code>. Baileys checks WhatsApp servers using the exact digits you provide.
+</div>
+
+<div class="tabs"><div class="tab-bar"><button class="tab-btn active" type="button">cURL</button><button class="tab-btn" type="button">JavaScript</button><button class="tab-btn" type="button">Python</button></div><div class="tab-panel active"><div class="code-wrap"><div class="code-header"><span>bash</span><button class="copy-btn" type="button">Copy</button></div><pre><code>curl -s -H &quot;X-API-Key: $OPENWA_API_KEY&quot; \
+  &quot;https://openwa-gateway-one.vercel.app/api/sessions/$SESSION_ID/contacts/check/918317023767&quot;</code></pre></div></div><div class="tab-panel"><div class="code-wrap"><div class="code-header"><span>javascript</span><button class="copy-btn" type="button">Copy</button></div><pre><code>async function verifyNumber(sessionId, phoneWithCountryCode) {
+  const res = await fetch(
+    `https://openwa-gateway-one.vercel.app/api/sessions/${sessionId}/contacts/check/${phoneWithCountryCode}`,
+    { headers: { &quot;X-API-Key&quot;: process.env.OPENWA_API_KEY } }
+  );
+  return res.json(); // { number, exists, whatsappId }
+}</code></pre></div></div><div class="tab-panel"><div class="code-wrap"><div class="code-header"><span>python</span><button class="copy-btn" type="button">Copy</button></div><pre><code>import os, requests
+
+def verify_number(session_id: str, phone: str) -&gt; dict:
+    r = requests.get(
+        f&quot;https://openwa-gateway-one.vercel.app/api/sessions/{session_id}/contacts/check/{phone}&quot;,
+        headers={&quot;X-API-Key&quot;: os.environ[&quot;OPENWA_API_KEY&quot;]},
+        timeout=20,
+    )
+    r.raise_for_status()
+    return r.json()</code></pre></div></div></div>
+
+<h3>Sample Responses</h3>
+<div class="code-wrap"><div class="code-header"><span>json — Registered vs Unregistered</span><button class="copy-btn" type="button">Copy</button></div><pre><code>// Registered
+{ &quot;number&quot;: &quot;918317023767&quot;, &quot;exists&quot;: true, &quot;whatsappId&quot;: &quot;918317023767@c.us&quot; }
+
+// Unregistered
+{ &quot;number&quot;: &quot;919999999999&quot;, &quot;exists&quot;: false, &quot;whatsappId&quot;: null }</code></pre></div>
+
+<h2>Contacts, LID &amp; Groups Endpoints</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Method</th><th>Endpoint</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td><span class="method get">GET</span></td><td><code>/contacts/:number/lid</code></td><td>Resolve a phone number to its WhatsApp privacy <code>@lid</code></td></tr>
+      <tr><td><span class="method get">GET</span></td><td><code>/contacts/:contactId/profile-picture</code></td><td>Fetch contact's current profile picture URL (or <code>null</code>)</td></tr>
+      <tr><td><span class="method get">GET</span></td><td><code>/contacts?limit=50</code></td><td>List known individual contacts synced from WhatsApp</td></tr>
+      <tr><td><span class="method get">GET</span></td><td><code>/chats?limit=50</code></td><td>List recent DMs, groups, channels, and status chats</td></tr>
+      <tr><td><span class="method get">GET</span></td><td><code>/groups?limit=50</code></td><td>List all participating WhatsApp groups with real names &amp; IDs</td></tr>
+      <tr><td><span class="method get">GET</span></td><td><code>/groups/:groupId</code></td><td>Full group details including participant roster &amp; admin roles</td></tr>
+      <tr><td><span class="method get">GET</span></td><td><code>/groups/:groupId/members/:number</code></td><td>Verify if a phone number is in a specific group (phone + LID matched)</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="code-wrap"><div class="code-header"><span>bash — List Participating Groups</span><button class="copy-btn" type="button">Copy</button></div><pre><code>curl -s -H &quot;X-API-Key: $OPENWA_API_KEY&quot; \
+  &quot;https://openwa-gateway-one.vercel.app/api/sessions/$SESSION_ID/groups?limit=20&quot;</code></pre></div>
+
+<h2>Check If a Number Is in a Group</h2>
+<p><span class="method get">GET</span> <code>/api/sessions/:sessionId/groups/:groupId/members/:number</code></p>
+<p>WhatsApp stores some group members under privacy <code>@lid</code> IDs instead of phone numbers. This endpoint automatically resolves the phone's LID via Baileys and matches against both phone numbers and LIDs.</p>
+
+<div class="code-wrap"><div class="code-header"><span>bash — Check Group Membership</span><button class="copy-btn" type="button">Copy</button></div><pre><code>curl -s -H &quot;X-API-Key: $OPENWA_API_KEY&quot; \
+  &quot;https://openwa-gateway-one.vercel.app/api/sessions/$SESSION_ID/groups/120363430040563453@g.us/members/918317023767&quot;</code></pre></div>
+
+<div class="code-wrap"><div class="code-header"><span>json — Sample Group Member Response</span><button class="copy-btn" type="button">Copy</button></div><pre><code>{
+  &quot;groupId&quot;: &quot;120363430040563453@g.us&quot;,
+  &quot;groupName&quot;: &quot;SOCC - Students Organizing &amp; Coordination Committee&quot;,
+  &quot;number&quot;: &quot;918317023767&quot;,
+  &quot;inGroup&quot;: true,
+  &quot;isAdmin&quot;: false,
+  &quot;isSuperAdmin&quot;: false,
+  &quot;participantId&quot;: &quot;918317023767@c.us&quot;,
+  &quot;lid&quot;: &quot;174607650840787@lid&quot;,
+  &quot;matchedBy&quot;: &quot;phone&quot;,
+  &quot;participantsCount&quot;: 42
+}</code></pre></div>
+
+<h2>How Remote Verification Works</h2>
+<div class="mermaid-card">
+  <div class="mermaid">
+sequenceDiagram
+  autonumber
+  participant App as Your App / Dashboard
+  participant API as Vercel API Function
+  participant DB as Supabase Queue
+  participant W as baileys-worker
+  participant WA as WhatsApp Servers
+  App-&gt;&gt;API: GET /contacts/check/918317023767
+  API-&gt;&gt;DB: Check worker heartbeat (fail-fast if OFF)
+  API-&gt;&gt;DB: Insert check_number command
+  W-&gt;&gt;DB: Poll command (FOR UPDATE SKIP LOCKED)
+  W-&gt;&gt;WA: sock.onWhatsApp("918317023767")
+  WA--&gt;&gt;W: exists: true, jid, lid
+  W-&gt;&gt;DB: Save completed result (@c.us normalized)
+  API-&gt;&gt;DB: Return result (~1.6–2.2s total)
+  API--&gt;&gt;App: 200 OK { exists: true, whatsappId }
+  </div>
+</div>
+
+      <nav class="pager" aria-label="Pagination"><a href="messaging.html"><div class="pager-dir">← Previous</div><div class="pager-title">Sending Messages API</div></a><a class="next" href="webhooks.html"><div class="pager-dir">Next →</div><div class="pager-title">Webhooks &amp; Events</div></a></nav>
+      <footer class="site-footer">
+        <div>
+          Built &amp; maintained by <strong><a href="https://github.com/Byte-Craftsman-Alpha" target="_blank" rel="noopener">Aditya Chaudhari (@Byte-Craftsman-Alpha)</a></strong> · Upstream by <strong><a href="https://github.com/rmyndharis/OpenWA" target="_blank" rel="noopener">Yudhi Armyndharis (@rmyndharis)</a></strong>
+        </div>
+        <div>MIT License · OpenWA v0.41.2 Cloud Edition</div>
+      </footer>
+    </main>
+
+    <aside class="toc" aria-label="On this page">
+      <div class="toc-title">On This Page</div>
+      <div id="toc-links"></div>
+    </aside>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

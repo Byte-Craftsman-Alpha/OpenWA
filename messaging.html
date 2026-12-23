@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sending Messages API — OpenWA Cloud Docs</title>
+  <meta name="description" content="Send text, images, videos, voice notes, and documents via REST API" />
+  <link rel="icon" type="image/svg+xml" href="docs/logo/openwa.svg" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Toggle navigation">☰ Menu</button>
+      <a class="brand" href="index.html">
+        <img src="docs/logo/openwa.svg" alt="OpenWA Logo" width="32" height="32" />
+        <span>OpenWA</span>
+        <span class="brand-badge">Cloud Docs</span>
+      </a>
+    </div>
+    <nav class="topbar-nav" aria-label="Primary">
+      <a href="index.html">Overview</a>
+      <a href="quickstart.html">Quick Start</a>
+      <a href="messaging.html">Messages</a>
+      <a href="verification.html">Verification</a>
+      <a href="webhooks.html">Webhooks</a>
+      <a href="quota.html">Quota</a>
+      <a href="readme.html">README</a>
+    </nav>
+    <div class="topbar-actions">
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme">☀️ Light</button>
+      <a class="icon-btn" href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Documentation Navigation">
+      <div class="sidebar-group"><div class="sidebar-label">Getting Started</div>
+<a href="index.html"><span class="sidebar-dot"></span>Overview</a>
+<a href="quickstart.html"><span class="sidebar-dot"></span>Quick Start &amp; Deploy</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">API Reference</div>
+<a href="messaging.html"><span class="sidebar-dot"></span>Sending Messages API</a>
+<a href="verification.html"><span class="sidebar-dot"></span>Number Check &amp; Groups</a>
+<a href="webhooks.html"><span class="sidebar-dot"></span>Webhooks &amp; Events</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Operations</div>
+<a href="quota.html"><span class="sidebar-dot"></span>Quota &amp; Auto-Schedules</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Reference</div>
+<a href="readme.html"><span class="sidebar-dot"></span>Full README</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Live Links</div><a href="https://openwa-gateway-one.vercel.app" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Live Dashboard ↗</a><a href="https://openwa-gateway-one.vercel.app/api/docs" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Swagger API Docs ↗</a><a href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener"><span class="sidebar-dot"></span>GitHub Repo ↗</a></div>
+    </aside>
+
+    <main class="content">
+      
+<h1 class="page-title">Sending Messages API</h1>
+<p class="page-lead">Send text, images, videos, voice notes (PTT), and documents through the persistent <code>baileys-worker</code> daemon. OpenWA automatically normalizes <code>@c.us</code> and <code>@s.whatsapp.net</code> JIDs and stores every message in Supabase.</p>
+
+<div class="hero" style="margin-bottom: 24px;">
+  <div class="hero-media" style="aspect-ratio: 16 / 6;">
+    <img src="docs/assets/feature-messaging.jpg" alt="OpenWA Messaging REST API illustration" width="1344" height="756" />
+  </div>
+</div>
+
+<h2>Chat ID Formats</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Recipient Type</th><th>Format Example</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Individual Phone</strong></td><td><code>918317023767@c.us</code></td><td>Always include country code (e.g. <code>91</code> for India). No <code>+</code> or spaces.</td></tr>
+      <tr><td><strong>Group Chat</strong></td><td><code>120363430040563453@g.us</code></td><td>Fetch exact group IDs via <code>GET /groups</code>.</td></tr>
+      <tr><td><strong>Privacy LID</strong></td><td><code>174607650840787@lid</code></td><td>Resolved automatically from contact chats or <code>/:number/lid</code>.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Send Text Message</h2>
+<p><span class="method post">POST</span> <code>/api/sessions/:sessionId/messages/send-text</code></p>
+
+<div class="tabs"><div class="tab-bar"><button class="tab-btn active" type="button">cURL</button><button class="tab-btn" type="button">JavaScript</button><button class="tab-btn" type="button">Python</button></div><div class="tab-panel active"><div class="code-wrap"><div class="code-header"><span>bash</span><button class="copy-btn" type="button">Copy</button></div><pre><code>curl -X POST &quot;https://openwa-gateway-one.vercel.app/api/sessions/$SESSION_ID/messages/send-text&quot; \
+  -H &quot;X-API-Key: $OPENWA_API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#x27;{
+    &quot;chatId&quot;: &quot;918317023767@c.us&quot;,
+    &quot;text&quot;: &quot;Hello from OpenWA Cloud 🚀&quot;
+  }&#x27;</code></pre></div></div><div class="tab-panel"><div class="code-wrap"><div class="code-header"><span>javascript — fetch</span><button class="copy-btn" type="button">Copy</button></div><pre><code>const res = await fetch(
+  &quot;https://openwa-gateway-one.vercel.app/api/sessions/&quot; + sessionId + &quot;/messages/send-text&quot;,
+  {
+    method: &quot;POST&quot;,
+    headers: {
+      &quot;X-API-Key&quot;: process.env.OPENWA_API_KEY,
+      &quot;Content-Type&quot;: &quot;application/json&quot;,
+    },
+    body: JSON.stringify({
+      chatId: &quot;918317023767@c.us&quot;,
+      text: &quot;Hello from OpenWA Cloud 🚀&quot;,
+    }),
+  }
+);
+const data = await res.json();
+console.log(data); // { messageId: &quot;3EB0...&quot;, timestamp: 1797967921 }</code></pre></div></div><div class="tab-panel"><div class="code-wrap"><div class="code-header"><span>python — requests</span><button class="copy-btn" type="button">Copy</button></div><pre><code>import os, requests
+
+resp = requests.post(
+    f&quot;https://openwa-gateway-one.vercel.app/api/sessions/{session_id}/messages/send-text&quot;,
+    headers={&quot;X-API-Key&quot;: os.environ[&quot;OPENWA_API_KEY&quot;]},
+    json={
+        &quot;chatId&quot;: &quot;918317023767@c.us&quot;,
+        &quot;text&quot;: &quot;Hello from OpenWA Cloud 🚀&quot;,
+    },
+    timeout=30,
+)
+resp.raise_for_status()
+print(resp.json())</code></pre></div></div></div>
+
+<h3>Example Success Response (<code>201 Created</code>)</h3>
+<div class="code-wrap"><div class="code-header"><span>json</span><button class="copy-btn" type="button">Copy</button></div><pre><code>{
+  &quot;messageId&quot;: &quot;3EB0D78477F7B817F436B4&quot;,
+  &quot;timestamp&quot;: 1797967921
+}</code></pre></div>
+
+<h2>Send Media (Image, Video, Audio, Document)</h2>
+<p>Every media route accepts either a public HTTPS <code>url</code> or raw <code>base64</code> data (with <code>mimetype</code>). Both routes execute on <code>baileys-worker</code> and dispatch a <code>message.sent</code> webhook on success.</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Type</th><th>Endpoint</th><th>Key Fields</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Image</strong></td><td><span class="method post">POST</span> <code>/messages/send-image</code></td><td><code>chatId</code>, <code>url</code> or <code>base64</code>, <code>caption</code>, <code>mimetype</code></td></tr>
+      <tr><td><strong>Video</strong></td><td><span class="method post">POST</span> <code>/messages/send-video</code></td><td><code>chatId</code>, <code>url</code> or <code>base64</code>, <code>caption</code>, <code>mimetype</code></td></tr>
+      <tr><td><strong>Audio / Voice Note</strong></td><td><span class="method post">POST</span> <code>/messages/send-audio</code></td><td><code>chatId</code>, <code>url</code> or <code>base64</code>, <code>ptt: true</code> for voice note</td></tr>
+      <tr><td><strong>Document / PDF</strong></td><td><span class="method post">POST</span> <code>/messages/send-document</code></td><td><code>chatId</code>, <code>url</code> or <code>base64</code>, <code>filename</code>, <code>mimetype</code>, <code>caption</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="code-wrap"><div class="code-header"><span>bash — Send Image from URL</span><button class="copy-btn" type="button">Copy</button></div><pre><code>curl -X POST &quot;https://openwa-gateway-one.vercel.app/api/sessions/$SESSION_ID/messages/send-image&quot; \
+  -H &quot;X-API-Key: $OPENWA_API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#x27;{
+    &quot;chatId&quot;: &quot;918317023767@c.us&quot;,
+    &quot;url&quot;: &quot;https://picsum.photos/800/600&quot;,
+    &quot;caption&quot;: &quot;Generated report preview 📊&quot;
+  }&#x27;</code></pre></div>
+
+<div class="code-wrap"><div class="code-header"><span>bash — Send PDF Document</span><button class="copy-btn" type="button">Copy</button></div><pre><code>curl -X POST &quot;https://openwa-gateway-one.vercel.app/api/sessions/$SESSION_ID/messages/send-document&quot; \
+  -H &quot;X-API-Key: $OPENWA_API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#x27;{
+    &quot;chatId&quot;: &quot;918317023767@c.us&quot;,
+    &quot;url&quot;: &quot;https://example.com/invoice.pdf&quot;,
+    &quot;filename&quot;: &quot;invoice-dec.pdf&quot;,
+    &quot;mimetype&quot;: &quot;application/pdf&quot;,
+    &quot;caption&quot;: &quot;Monthly invoice attached&quot;
+  }&#x27;</code></pre></div>
+
+<h2>Error Codes &amp; Safe Sending</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Status</th><th>Meaning</th><th>Action</th></tr></thead>
+    <tbody>
+      <tr><td><code>400</code></td><td>Invalid JID, missing text/media, or session not ready</td><td>Verify country code and confirm session status is <code>ready</code>.</td></tr>
+      <tr><td><code>401 / 403</code></td><td>Invalid or unauthorized API key</td><td>Check <code>X-API-Key</code> header and session/chat scopes.</td></tr>
+      <tr><td><code>503</code></td><td><code>baileys-worker</code> is powered OFF</td><td>Turn ON the worker from the Dashboard (daily window: 9 AM–9 PM IST).</td></tr>
+    </tbody>
+  </table>
+</div>
+<div class="callout">
+  <strong>Anti-Ban Tip:</strong> Always use a dedicated phone number, warm up new accounts gradually, avoid cold-blasting unknown numbers, and message opted-in recipients.
+</div>
+
+      <nav class="pager" aria-label="Pagination"><a href="quickstart.html"><div class="pager-dir">← Previous</div><div class="pager-title">Quick Start &amp; Deploy</div></a><a class="next" href="verification.html"><div class="pager-dir">Next →</div><div class="pager-title">Number Check &amp; Groups</div></a></nav>
+      <footer class="site-footer">
+        <div>
+          Built &amp; maintained by <strong><a href="https://github.com/Byte-Craftsman-Alpha" target="_blank" rel="noopener">Aditya Chaudhari (@Byte-Craftsman-Alpha)</a></strong> · Upstream by <strong><a href="https://github.com/rmyndharis/OpenWA" target="_blank" rel="noopener">Yudhi Armyndharis (@rmyndharis)</a></strong>
+        </div>
+        <div>MIT License · OpenWA v0.41.2 Cloud Edition</div>
+      </footer>
+    </main>
+
+    <aside class="toc" aria-label="On this page">
+      <div class="toc-title">On This Page</div>
+      <div id="toc-links"></div>
+    </aside>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

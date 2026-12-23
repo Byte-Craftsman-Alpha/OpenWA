@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Webhooks &amp; Events — OpenWA Cloud Docs</title>
+  <meta name="description" content="Signed real-time WhatsApp webhooks with retries and verification" />
+  <link rel="icon" type="image/svg+xml" href="docs/logo/openwa.svg" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Toggle navigation">☰ Menu</button>
+      <a class="brand" href="index.html">
+        <img src="docs/logo/openwa.svg" alt="OpenWA Logo" width="32" height="32" />
+        <span>OpenWA</span>
+        <span class="brand-badge">Cloud Docs</span>
+      </a>
+    </div>
+    <nav class="topbar-nav" aria-label="Primary">
+      <a href="index.html">Overview</a>
+      <a href="quickstart.html">Quick Start</a>
+      <a href="messaging.html">Messages</a>
+      <a href="verification.html">Verification</a>
+      <a href="webhooks.html">Webhooks</a>
+      <a href="quota.html">Quota</a>
+      <a href="readme.html">README</a>
+    </nav>
+    <div class="topbar-actions">
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme">☀️ Light</button>
+      <a class="icon-btn" href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Documentation Navigation">
+      <div class="sidebar-group"><div class="sidebar-label">Getting Started</div>
+<a href="index.html"><span class="sidebar-dot"></span>Overview</a>
+<a href="quickstart.html"><span class="sidebar-dot"></span>Quick Start &amp; Deploy</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">API Reference</div>
+<a href="messaging.html"><span class="sidebar-dot"></span>Sending Messages API</a>
+<a href="verification.html"><span class="sidebar-dot"></span>Number Check &amp; Groups</a>
+<a href="webhooks.html"><span class="sidebar-dot"></span>Webhooks &amp; Events</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Operations</div>
+<a href="quota.html"><span class="sidebar-dot"></span>Quota &amp; Auto-Schedules</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Reference</div>
+<a href="readme.html"><span class="sidebar-dot"></span>Full README</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Live Links</div><a href="https://openwa-gateway-one.vercel.app" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Live Dashboard ↗</a><a href="https://openwa-gateway-one.vercel.app/api/docs" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Swagger API Docs ↗</a><a href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener"><span class="sidebar-dot"></span>GitHub Repo ↗</a></div>
+    </aside>
+
+    <main class="content">
+      
+<h1 class="page-title">Webhooks &amp; Real-Time Events</h1>
+<p class="page-lead">Receive instant HTTP POST callbacks whenever your session receives or sends WhatsApp messages — signed with HMAC-SHA256 and automatic exponential retries.</p>
+
+<div class="hero" style="margin-bottom: 24px;">
+  <div class="hero-media" style="aspect-ratio: 16 / 6;">
+    <img src="docs/assets/feature-webhooks.jpg" alt="OpenWA real-time webhook pipeline and scheduler" width="1344" height="756" />
+  </div>
+</div>
+
+<h2>Webhook Management API</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead>
+    <tbody>
+      <tr><td><span class="method post">POST</span></td><td><code>/api/sessions/:id/webhooks</code></td><td>Create a webhook subscription</td></tr>
+      <tr><td><span class="method get">GET</span></td><td><code>/api/sessions/:id/webhooks</code></td><td>List all webhooks for a session</td></tr>
+      <tr><td><span class="method post">POST</span></td><td><code>/api/sessions/:id/webhooks/:wid/test</code></td><td>Send a live test payload to verify reachability</td></tr>
+      <tr><td><span class="method put">PUT</span></td><td><code>/api/sessions/:id/webhooks/:wid</code></td><td>Update URL, events, secret, or active flag</td></tr>
+      <tr><td><span class="method del">DELETE</span></td><td><code>/api/sessions/:id/webhooks/:wid</code></td><td>Remove a webhook subscription</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="code-wrap"><div class="code-header"><span>bash — Create &amp; Test a Signed Webhook</span><button class="copy-btn" type="button">Copy</button></div><pre><code>curl -X POST &quot;https://openwa-gateway-one.vercel.app/api/sessions/$SESSION_ID/webhooks&quot; \
+  -H &quot;X-API-Key: $OPENWA_API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#x27;{
+    &quot;url&quot;: &quot;https://your-server.com/webhooks/whatsapp&quot;,
+    &quot;events&quot;: [&quot;message.received&quot;, &quot;message.sent&quot;],
+    &quot;secret&quot;: &quot;replace-with-at-least-16-chars-secret&quot;,
+    &quot;retryCount&quot;: 3,
+    &quot;active&quot;: true
+  }&#x27;</code></pre></div>
+
+<div class="callout">
+  <strong>Secret length requirement:</strong> <code>secret</code> must be at least <strong>16 characters</strong> long (or omit it entirely for unsigned testing). Custom headers cannot override <code>Content-Type</code>, <code>User-Agent</code>, or any <code>X-OpenWA-*</code> header.
+</div>
+
+<h2>Payload Format &amp; Delivery Headers</h2>
+<div class="code-wrap"><div class="code-header"><span>http — Headers sent on every delivery</span><button class="copy-btn" type="button">Copy</button></div><pre><code>POST /webhooks/whatsapp HTTP/1.1
+Content-Type: application/json
+X-OpenWA-Event: message.received
+X-OpenWA-Delivery-Id: 9a7f3c8e-1b42-4f9b-9c31-65e1320a7d08
+X-OpenWA-Idempotency-Key: &lt;sessionId&gt;:message.received:&lt;waMessageId&gt;
+X-OpenWA-Retry-Count: 0
+X-OpenWA-Signature: sha256=&lt;hmac-sha256-hex&gt;</code></pre></div>
+
+<div class="code-wrap"><div class="code-header"><span>json — Example message.received body</span><button class="copy-btn" type="button">Copy</button></div><pre><code>{
+  &quot;event&quot;: &quot;message.received&quot;,
+  &quot;sessionId&quot;: &quot;8b9006d6-a61f-47a6-809f-3d462b6b603b&quot;,
+  &quot;timestamp&quot;: &quot;2026-12-22T19:35:10.124Z&quot;,
+  &quot;deliveryId&quot;: &quot;9a7f3c8e-1b42-4f9b-9c31-65e1320a7d08&quot;,
+  &quot;idempotencyKey&quot;: &quot;8b9006d6-...:message.received:3EB0ABC123&quot;,
+  &quot;data&quot;: {
+    &quot;id&quot;: &quot;3EB0ABC123&quot;,
+    &quot;chatId&quot;: &quot;918317023767@c.us&quot;,
+    &quot;from&quot;: &quot;918317023767@c.us&quot;,
+    &quot;pushName&quot;: &quot;Aditya&quot;,
+    &quot;body&quot;: &quot;Hi bot!&quot;,
+    &quot;timestamp&quot;: 1797968110
+  }
+}</code></pre></div>
+
+<h2>Verify <code>X-OpenWA-Signature</code> Safely</h2>
+<div class="tabs"><div class="tab-bar"><button class="tab-btn active" type="button">Node.js (Express)</button><button class="tab-btn" type="button">Python (FastAPI / Flask)</button></div><div class="tab-panel active"><div class="code-wrap"><div class="code-header"><span>javascript</span><button class="copy-btn" type="button">Copy</button></div><pre><code>import crypto from &quot;node:crypto&quot;;
+
+export function verifyOpenWASignature(rawBody, headerSig, secret) {
+  const expected =
+    &quot;sha256=&quot; +
+    crypto.createHmac(&quot;sha256&quot;, secret).update(rawBody).digest(&quot;hex&quot;);
+  const a = Buffer.from(headerSig || &quot;&quot;);
+  const b = Buffer.from(expected);
+  return a.length === b.length &amp;&amp; crypto.timingSafeEqual(a, b);
+}</code></pre></div></div><div class="tab-panel"><div class="code-wrap"><div class="code-header"><span>python</span><button class="copy-btn" type="button">Copy</button></div><pre><code>import hmac, hashlib
+
+def verify_openwa_signature(raw_body: bytes, header_sig: str, secret: str) -&gt; bool:
+    expected = &quot;sha256=&quot; + hmac.new(
+        secret.encode(&quot;utf-8&quot;), raw_body, hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(header_sig or &quot;&quot;, expected)</code></pre></div></div></div>
+
+<h2>Supported Worker Events &amp; Retries</h2>
+<ul>
+  <li><code>message.received</code> — fired in real time for incoming messages (<code>@c.us</code> / <code>@g.us</code> / <code>@lid</code>).</li>
+  <li><code>message.sent</code> — fired when <code>send_text</code> or <code>send_media</code> completes.</li>
+  <li><code>session.qr</code>, <code>session.ready</code>, <code>session.disconnected</code> — session state changes.</li>
+  <li><code>*</code> — wildcard subscribing to all worker events.</li>
+  <li><strong>Retries:</strong> On network errors or <code>5xx</code> responses, the worker retries up to <code>retryCount</code> times (capped at 3) with linear backoff (1s, 2s, 3s).</li>
+</ul>
+
+      <nav class="pager" aria-label="Pagination"><a href="verification.html"><div class="pager-dir">← Previous</div><div class="pager-title">Number Check &amp; Groups</div></a><a class="next" href="quota.html"><div class="pager-dir">Next →</div><div class="pager-title">Quota &amp; Auto-Schedules</div></a></nav>
+      <footer class="site-footer">
+        <div>
+          Built &amp; maintained by <strong><a href="https://github.com/Byte-Craftsman-Alpha" target="_blank" rel="noopener">Aditya Chaudhari (@Byte-Craftsman-Alpha)</a></strong> · Upstream by <strong><a href="https://github.com/rmyndharis/OpenWA" target="_blank" rel="noopener">Yudhi Armyndharis (@rmyndharis)</a></strong>
+        </div>
+        <div>MIT License · OpenWA v0.41.2 Cloud Edition</div>
+      </footer>
+    </main>
+
+    <aside class="toc" aria-label="On this page">
+      <div class="toc-title">On This Page</div>
+      <div id="toc-links"></div>
+    </aside>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

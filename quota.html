@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quota &amp; Auto-Schedules — OpenWA Cloud Docs</title>
+  <meta name="description" content="9 AM–9 PM IST auto ON/OFF, Hobby quota math, and Supabase keep-alive" />
+  <link rel="icon" type="image/svg+xml" href="docs/logo/openwa.svg" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Toggle navigation">☰ Menu</button>
+      <a class="brand" href="index.html">
+        <img src="docs/logo/openwa.svg" alt="OpenWA Logo" width="32" height="32" />
+        <span>OpenWA</span>
+        <span class="brand-badge">Cloud Docs</span>
+      </a>
+    </div>
+    <nav class="topbar-nav" aria-label="Primary">
+      <a href="index.html">Overview</a>
+      <a href="quickstart.html">Quick Start</a>
+      <a href="messaging.html">Messages</a>
+      <a href="verification.html">Verification</a>
+      <a href="webhooks.html">Webhooks</a>
+      <a href="quota.html">Quota</a>
+      <a href="readme.html">README</a>
+    </nav>
+    <div class="topbar-actions">
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme">☀️ Light</button>
+      <a class="icon-btn" href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Documentation Navigation">
+      <div class="sidebar-group"><div class="sidebar-label">Getting Started</div>
+<a href="index.html"><span class="sidebar-dot"></span>Overview</a>
+<a href="quickstart.html"><span class="sidebar-dot"></span>Quick Start &amp; Deploy</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">API Reference</div>
+<a href="messaging.html"><span class="sidebar-dot"></span>Sending Messages API</a>
+<a href="verification.html"><span class="sidebar-dot"></span>Number Check &amp; Groups</a>
+<a href="webhooks.html"><span class="sidebar-dot"></span>Webhooks &amp; Events</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Operations</div>
+<a href="quota.html"><span class="sidebar-dot"></span>Quota &amp; Auto-Schedules</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Reference</div>
+<a href="readme.html"><span class="sidebar-dot"></span>Full README</a>
+</div>
+<div class="sidebar-group"><div class="sidebar-label">Live Links</div><a href="https://openwa-gateway-one.vercel.app" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Live Dashboard ↗</a><a href="https://openwa-gateway-one.vercel.app/api/docs" target="_blank" rel="noopener"><span class="sidebar-dot"></span>Swagger API Docs ↗</a><a href="https://github.com/Byte-Craftsman-Alpha/OpenWA" target="_blank" rel="noopener"><span class="sidebar-dot"></span>GitHub Repo ↗</a></div>
+    </aside>
+
+    <main class="content">
+      
+<h1 class="page-title">Quota, Auto-Schedules &amp; Keep-Alive</h1>
+<p class="page-lead">Run OpenWA Cloud permanently inside Vercel's free Hobby allowance and keep Supabase Free Tier awake automatically without paying a rupee.</p>
+
+<div class="kpi-grid">
+  <div class="kpi"><div class="kpi-val">420h</div><div class="kpi-label">Vercel Hobby Daemon Memory / mo</div></div>
+  <div class="kpi"><div class="kpi-val">372h</div><div class="kpi-label">Daily 9 AM–9 PM IST (31 days)</div></div>
+  <div class="kpi"><div class="kpi-val">~48h</div><div class="kpi-label">Extra Night Testing Buffer / mo</div></div>
+  <div class="kpi"><div class="kpi-val">3 days</div><div class="kpi-label">Supabase Backup Keep-Alive Cron</div></div>
+</div>
+
+<h2>Daily Schedule State Machine</h2>
+<div class="mermaid-card">
+  <div class="mermaid">
+stateDiagram-v2
+  [*] --&gt; Running: 09:00 AM IST Auto-Start (Schedule)
+  Running --&gt; Stopped: 09:00 PM IST Auto-Stop (Schedule)
+  Stopped --&gt; Running: Dashboard Manual ON (Testing)
+  Running --&gt; Stopped: Dashboard Manual OFF (Save Quota)
+  Stopped --&gt; Stopped: API returns fast 503 for live WA calls
+  Running --&gt; Running: Heartbeat + Lease Renewal every 15s
+  </div>
+</div>
+
+<h2>Power &amp; Quota Endpoints</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Method</th><th>Endpoint</th><th>Auth</th><th>Purpose</th></tr></thead>
+    <tbody>
+      <tr><td><span class="method get">GET</span></td><td><code>/api/worker/quota</code></td><td><code>X-API-Key</code></td><td>Monthly used hours, remaining routine hours, extra testing buffer</td></tr>
+      <tr><td><span class="method get">GET</span></td><td><code>/api/worker/status</code></td><td><code>X-API-Key</code></td><td>Live heartbeat, active sessions, memory MB, command queue counts</td></tr>
+      <tr><td><span class="method post">POST</span></td><td><code>/api/worker/power</code></td><td><code>X-API-Key</code></td><td>Manual override: <code>{"action":"start"}</code> or <code>{"action":"stop"}</code></td></tr>
+      <tr><td><span class="method post">POST</span></td><td><code>/api/worker-start</code></td><td><code>CRON_SECRET</code></td><td>Vercel Schedule: Daily 09:00 IST auto-start</td></tr>
+      <tr><td><span class="method post">POST</span></td><td><code>/api/worker-stop</code></td><td><code>CRON_SECRET</code></td><td>Vercel Schedule: Daily 21:00 IST auto-stop</td></tr>
+      <tr><td><span class="method post">POST</span></td><td><code>/api/db-keepalive</code></td><td><code>CRON_SECRET</code></td><td>3-day backup ping to prevent Supabase 7-day auto-pause</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="code-wrap"><div class="code-header"><span>bash — Toggle Worker ON or OFF manually</span><button class="copy-btn" type="button">Copy</button></div><pre><code># Turn ON for night testing
+curl -X POST &quot;https://openwa-gateway-one.vercel.app/api/worker/power&quot; \
+  -H &quot;X-API-Key: $OPENWA_API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#x27;{&quot;action&quot;:&quot;start&quot;}&#x27;
+
+# Turn OFF to conserve Hobby quota
+curl -X POST &quot;https://openwa-gateway-one.vercel.app/api/worker/power&quot; \
+  -H &quot;X-API-Key: $OPENWA_API_KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#x27;{&quot;action&quot;:&quot;stop&quot;}&#x27;</code></pre></div>
+
+<h2>Why Supabase Never Freezes</h2>
+<ul>
+  <li><strong>Primary activity:</strong> While <code>baileys-worker</code> runs 12h/day, it writes heartbeats every 15 seconds and renews session leases directly in Postgres.</li>
+  <li><strong>Backup safety net:</strong> Even if you leave the worker OFF for a week during holidays, the Vercel Schedule calls <code>/api/db-keepalive</code> every 3 days (04:00 IST) to update <code>public.openwa_db_keepalive</code>.</li>
+</ul>
+
+<h2>Troubleshooting</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td><code>503 WhatsApp worker is currently OFF</code></td><td>Outside 9 AM–9 PM IST window or manually stopped</td><td>Click <strong>Worker ON</strong> on the Dashboard and wait ~20 seconds.</td></tr>
+      <tr><td>Number check returns <code>exists: false</code></td><td>Missing country code (e.g. <code>8787006672</code>)</td><td>Always include country code (e.g. <code>918787006672</code>).</td></tr>
+      <tr><td>Webhook never fires</td><td>Secret &lt; 16 chars or inactive toggle</td><td>Confirm <code>active: true</code> and test via <code>POST /webhooks/:id/test</code>.</td></tr>
+      <tr><td>First API request feels slower (~2s)</td><td>Serverless cold start in <code>iad1</code> + cross-region RTT</td><td>Normal on free tier; subsequent warm calls are faster.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+      <nav class="pager" aria-label="Pagination"><a href="webhooks.html"><div class="pager-dir">← Previous</div><div class="pager-title">Webhooks &amp; Events</div></a><a class="next" href="readme.html"><div class="pager-dir">Next →</div><div class="pager-title">Full README</div></a></nav>
+      <footer class="site-footer">
+        <div>
+          Built &amp; maintained by <strong><a href="https://github.com/Byte-Craftsman-Alpha" target="_blank" rel="noopener">Aditya Chaudhari (@Byte-Craftsman-Alpha)</a></strong> · Upstream by <strong><a href="https://github.com/rmyndharis/OpenWA" target="_blank" rel="noopener">Yudhi Armyndharis (@rmyndharis)</a></strong>
+        </div>
+        <div>MIT License · OpenWA v0.41.2 Cloud Edition</div>
+      </footer>
+    </main>
+
+    <aside class="toc" aria-label="On this page">
+      <div class="toc-title">On This Page</div>
+      <div id="toc-links"></div>
+    </aside>
+  </div>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>
