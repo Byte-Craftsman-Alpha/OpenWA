@@ -1309,6 +1309,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
   ): Promise<Session> {
     if (isRemoteWorkerMode()) {
       await this.findOne(id);
+      await this.sessionRepository.update(id, { desiredState: null });
       await this.workerBridge!.enqueueAndWait('start_session', id, { relink, explicit }, 25_000);
       return this.findOne(id);
     }
@@ -1547,6 +1548,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       }
       await this.sessionRepository.update(id, {
         status: SessionStatus.DISCONNECTED,
+        desiredState: 'stopped',
         nodeId: null,
         claimedAt: null,
         leaseExpiresAt: null,
@@ -1612,6 +1614,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       }
       await this.sessionRepository.update(id, {
         status: SessionStatus.DISCONNECTED,
+        desiredState: 'stopped',
         phone: null,
         pushName: null,
         nodeId: null,

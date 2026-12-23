@@ -565,7 +565,11 @@ async function startSession(sessionId: string): Promise<ManagedSession> {
         await updateSessionRow(sessionId, { status: 'disconnected', qrDataUrl: '' });
         await dispatchWebhooks(sessionId, 'session.disconnected', { reason: 'logged_out' });
         logger.warn({ sessionId }, 'Session logged out; cleared auth state');
-      } else if (!managed.intentionalClose && !shuttingDown) {
+      } else if (shuttingDown) {
+        // Keep session status intact across daemon shutdown (9 PM auto-stop, manual Worker OFF, or deploy restart)
+        // so the next daemon boot automatically reconnects without manual intervention.
+        logger.info({ sessionId }, 'Daemon shutting down; preserving session status for auto-resume');
+      } else if (!managed.intentionalClose) {
         await updateSessionRow(sessionId, { status: 'initializing' });
         logger.info({ sessionId, statusCode }, 'Session closed unexpectedly; reconnecting in 5s');
         setTimeout(() => {
@@ -1023,7 +1027,7 @@ async function reconcileExistingSessions(): Promise<void> {
        FROM ${T_SESSIONS} s
        INNER JOIN ${T_AUTH} a
          ON a.session_id = s."id"::text AND a.key_type = 'creds' AND a.key_id = 'default'
-       WHERE s."status" IN ('initializing', 'qr_ready', 'authenticating', 'ready')`,
+       WHERE s."desiredState" IS NULL`,
     );
     for (const row of res.rows) {
       if (shuttingDown) break;
