@@ -95,11 +95,50 @@ export class GroupService {
 
   async getGroupInfo(sessionId: string, groupId: string) {
     const target = this.groupTarget(groupId);
+    if (this.workerBridge?.isActive()) {
+      return this.workerBridge.getGroupInfo(sessionId, target);
+    }
     const group = await this.getEngine(sessionId).getGroupInfo(target);
     if (!group) {
       throw new NotFoundException(`Group ${groupId} not found`);
     }
     return group;
+  }
+
+  async checkGroupMember(sessionId: string, groupId: string, number: string) {
+    const target = this.groupTarget(groupId);
+    const digits = number.replace(/\D+/g, '');
+    if (!digits) {
+      throw new BadRequestException(`${number} names no phone number; pass one with country code such as 918317023767`);
+    }
+    if (this.workerBridge?.isActive()) {
+      return this.workerBridge.checkGroupMember(sessionId, target, digits);
+    }
+    const engine = this.getEngine(sessionId);
+    const group = await engine.getGroupInfo(target);
+    if (!group) {
+      throw new NotFoundException(`Group ${groupId} not found`);
+    }
+    const lid = await engine.getContactLid(digits).catch(() => null);
+    const lidUser = lid ? lid.split('@')[0].split(':')[0] : null;
+    const match = group.participants.find(p => {
+      const idUser = p.id.split('@')[0].split(':')[0];
+      if (p.id.endsWith('@c.us') && idUser === digits) return true;
+      if (lidUser && p.id.endsWith('@lid') && idUser === lidUser) return true;
+      return false;
+    });
+    return {
+      groupId: group.id,
+      groupName: group.name,
+      number: digits,
+      inGroup: Boolean(match),
+      isAdmin: match?.isAdmin ?? false,
+      isSuperAdmin: match?.isSuperAdmin ?? false,
+      participantId: match?.id ?? null,
+      lid,
+      matchedBy: match ? (match.id.endsWith('@lid') ? 'lid' : 'phone') : null,
+      participantsCount: group.participants.length,
+    };
   }
 
   /**

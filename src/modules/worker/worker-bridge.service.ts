@@ -125,6 +125,41 @@ export class WorkerBridgeService {
     }));
   }
 
+  async getGroupInfo(sessionId: string, groupId: string): Promise<Record<string, unknown>> {
+    return this.enqueueAndWait('get_group_info', sessionId, { groupId }, 25_000);
+  }
+
+  async checkGroupMember(
+    sessionId: string,
+    groupId: string,
+    number: string,
+  ): Promise<{
+    groupId: string;
+    groupName: string;
+    number: string;
+    inGroup: boolean;
+    isAdmin: boolean;
+    isSuperAdmin: boolean;
+    participantId: string | null;
+    lid: string | null;
+    matchedBy: 'phone' | 'lid' | null;
+    participantsCount: number;
+  }> {
+    const res = await this.enqueueAndWait('check_group_member', sessionId, { groupId, number }, 25_000);
+    return {
+      groupId: String(res.groupId || groupId),
+      groupName: String(res.groupName || groupId),
+      number: String(res.number || number),
+      inGroup: Boolean(res.inGroup),
+      isAdmin: Boolean(res.isAdmin),
+      isSuperAdmin: Boolean(res.isSuperAdmin),
+      participantId: typeof res.participantId === 'string' ? res.participantId : null,
+      lid: typeof res.lid === 'string' ? res.lid : null,
+      matchedBy: res.matchedBy === 'phone' || res.matchedBy === 'lid' ? res.matchedBy : null,
+      participantsCount: typeof res.participantsCount === 'number' ? res.participantsCount : 0,
+    };
+  }
+
   async getChats(sessionId: string): Promise<ChatSummary[]> {
     const res = await this.enqueueAndWait('get_chats', sessionId, {}, 20_000);
     const items = Array.isArray(res.chats) ? (res.chats as Array<Record<string, unknown>>) : [];

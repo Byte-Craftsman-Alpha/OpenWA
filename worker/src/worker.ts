@@ -876,6 +876,123 @@ async function executeCommand(cmd: CommandRow): Promise<Record<string, unknown>>
       return { groups };
     }
 
+    case 'get_group_info': {
+      const sessionId = cmd.session_id || String(p.sessionId || '');
+      const groupId = normalizeJid(String(p.groupId || ''));
+      if (!sessionId || !groupId) throw new Error('sessionId and groupId are required');
+      const s = sessions.get(sessionId);
+      if (!s || s.status !== 'ready') throw new Error(`Session ${sessionId} is not ready`);
+      const meta = await s.sock.groupMetadata(groupId);
+      const participants = (meta.participants || []).map(part => {
+        const rawId = String(part.id || '');
+        const rawPn = (part as unknown as { phoneNumber?: string }).phoneNumber;
+        const neutralId = toNeutralJid(rawPn || rawId);
+        const digits = neutralId.split('@')[0] || '';
+        const metaPart = part as unknown as { name?: string; notify?: string };
+        return {
+          id: neutralId,
+          number: digits,
+          name: metaPart.name || metaPart.notify || undefined,
+          isAdmin: part.admin === 'admin' || part.admin === 'superadmin',
+          isSuperAdmin: part.admin === 'superadmin',
+        };
+      });
+      return {
+        id: meta.id,
+        name: meta.subject || meta.id,
+        description: meta.desc || undefined,
+        owner: meta.owner ? toNeutralJid(meta.owner) : undefined,
+        createdAt: typeof meta.creation === 'number' ? meta.creation : undefined,
+        linkedParentJID: (meta as unknown as { linkedParent?: string | null }).linkedParent ?? null,
+        announce: Boolean(meta.announce),
+        locked: Boolean(meta.restrict),
+        ephemeralSeconds: typeof meta.ephemeralDuration === 'number' ? meta.ephemeralDuration : undefined,
+        participants,
+      };
+    }
+
+    case 'check_group_member': {
+      const sessionId = cmd.session_id || String(p.sessionId || '');
+      const groupId = normalizeJid(String(p.groupId || ''));
+      const digits = String(p.number || '').replace(/\D+/g, '');
+      if (!sessionId || !groupId || !digits) throw new Error('sessionId, groupId, and number are required');
+      const s = sessions.get(sessionId);
+      if (!s || s.status !== 'ready') throw new Error(`Session ${sessionId} is not ready`);
+
+      const meta = await s.sock.groupMetadata(groupId);
+      let lid: string | null = null;
+      let registeredJid: string | null = null;
+      try {
+        const waRes = await s.sock.onWhatsApp(digits);
+        const entry = (Array.isArray(waRes) ? waRes[0] : undefined) as
+          | { exists?: boolean; jid?: string; lid?: unknown }
+          | undefined;
+        if (entry?.jid) registeredJid = String(entry.jid);
+        if (entry && typeof entry.lid === 'string' && entry.lid) lid = entry.lid;
+      } catch {
+        /* continue matching with phone digits */
+      }
+      if (!lid) {
+        try {
+          const lidRepo = (
+            s.sock as unknown as {
+              signalRepository?: { lidMapping?: { getLIDForPN?: (pn: string) => Promise<string | null | undefined> } };
+            }
+          ).signalRepository?.lidMapping;
+          const mapped = await lidRepo?.getLIDForPN?.(registeredJid || `${digits}@s.whatsapp.net`);
+          if (typeof mapped === 'string' && mapped) lid = mapped;
+        } catch {
+          /* ignore */
+        }
+      }
+
+      const phoneSet = new Set<string>([digits]);
+      if (registeredJid) phoneSet.add(registeredJid.split('@')[0].split(':')[0]);
+      const lidUser = lid ? lid.split('@')[0].split(':')[0] : null;
+
+      let matched: { id: string; isAdmin: boolean; isSuperAdmin: boolean; matchedBy: 'phone' | 'lid' } | null = null;
+      for (const part of meta.participants || []) {
+        const rawId = String(part.id || '');
+        const rawPn = (part as unknown as { phoneNumber?: string }).phoneNumber;
+        const rawLid = (part as unknown as { lid?: string }).lid;
+        const idUser = rawId.split('@')[0].split(':')[0];
+        const pnUser = rawPn ? rawPn.split('@')[0].split(':')[0] : null;
+        const pLidUser = rawLid ? rawLid.split('@')[0].split(':')[0] : null;
+
+        if ((pnUser && phoneSet.has(pnUser)) || (rawId.includes('@s.whatsapp.net') && phoneSet.has(idUser))) {
+          matched = {
+            id: toNeutralJid(rawPn || rawId),
+            isAdmin: part.admin === 'admin' || part.admin === 'superadmin',
+            isSuperAdmin: part.admin === 'superadmin',
+            matchedBy: 'phone',
+          };
+          break;
+        }
+        if (lidUser && ((rawId.includes('@lid') && idUser === lidUser) || (pLidUser && pLidUser === lidUser))) {
+          matched = {
+            id: toNeutralJid(rawPn || rawId),
+            isAdmin: part.admin === 'admin' || part.admin === 'superadmin',
+            isSuperAdmin: part.admin === 'superadmin',
+            matchedBy: 'lid',
+          };
+          break;
+        }
+      }
+
+      return {
+        groupId: meta.id,
+        groupName: meta.subject || meta.id,
+        number: digits,
+        inGroup: matched !== null,
+        isAdmin: matched?.isAdmin ?? false,
+        isSuperAdmin: matched?.isSuperAdmin ?? false,
+        participantId: matched?.id ?? null,
+        lid,
+        matchedBy: matched?.matchedBy ?? null,
+        participantsCount: (meta.participants || []).length,
+      };
+    }
+
     case 'get_chats': {
       const sessionId = cmd.session_id || String(p.sessionId || '');
       if (!sessionId) throw new Error('sessionId is required');

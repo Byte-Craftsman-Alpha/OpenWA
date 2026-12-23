@@ -39,6 +39,8 @@ const ALLOWED_COMMAND_TYPES = [
   'get_contact_lid',
   'get_profile_picture',
   'get_groups',
+  'get_group_info',
+  'check_group_member',
   'get_chats',
   'get_contacts',
 ] as const;

@@ -229,6 +229,31 @@ export class GroupController {
     return this.groupService.getGroupInfo(sessionId, groupId);
   }
 
+  @ChatScoped('fenced')
+  @Capability(ApiKeyCapability.GROUPS_READ)
+  @Get(':groupId/members/:number')
+  @RequireRole(ApiKeyRole.OPERATOR)
+  @ApiOperation({
+    summary: 'Check if a phone number is a member of a specific group',
+    description:
+      'Checks group participants using both phone digits and WhatsApp privacy LID mapping so members stored as `@lid` ' +
+      'are matched accurately. Pass the phone number with its country code (e.g., `918317023767`).',
+  })
+  @ApiParam({ name: 'sessionId', description: 'Session ID' })
+  @ApiParam({ name: 'groupId', description: 'Group ID (e.g., 120363xxx@g.us)' })
+  @ApiParam({ name: 'number', description: 'Phone number with country code (e.g., 918317023767)' })
+  @ApiResponse({ status: 200, description: 'Group membership check result' })
+  @ApiResponse({ status: 400, description: SESSION_NOT_STARTED_400 + NOT_A_GROUP_400 })
+  @ApiResponse({ status: 404, description: 'Group not found' })
+  @ApiResponse({ status: 409, description: ENGINE_NOT_READY_409 })
+  async checkMember(
+    @Param('sessionId') sessionId: string,
+    @Param('groupId') groupId: string,
+    @Param('number') number: string,
+  ) {
+    return this.groupService.checkGroupMember(sessionId, groupId, number);
+  }
+
   @Capability(ApiKeyCapability.GROUPS_INVITE)
   @Post('join')
   @RequireRole(ApiKeyRole.OPERATOR)
