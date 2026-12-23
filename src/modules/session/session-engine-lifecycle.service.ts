@@ -40,6 +40,7 @@ import {
   ServerShuttingDownException,
   StopMarks,
   type StopHooks,
+  INBOUND_COMMIT_DRAIN_STOP_MS,
 } from './session-engine-controls';
 import { SessionOwnershipService, nodeOwnsSession, normalizeNodeUrl } from './session-ownership.service';
 import { credentialState, type CredentialState, type CredentialStateRow } from './session-credential-state';
@@ -330,6 +331,9 @@ export class SessionEngineLifecycle {
   // session's (see SessionEngineWiringHost.keepsRetired). Dropped when the session is deleted, when its claim is lost to
   // a peer, and when an engine of it clears an unlink.
   private readonly keepingRetired = new Map<string, WeakSet<IWhatsAppEngine>>();
+
+  // The engines that failed for good and are evicted once the messages they handed over are stored, by session.
+  private readonly failedEvictions = new Map<string, { engine: IWhatsAppEngine; done: Promise<void> }>();
   // Engines that have reached READY at least once. Monotonic per engine instance: a transient
   // disconnect clears reconnectState.readyAt, so clearPairedNodeAfterRelink checks this set
   // instead of readyAt to avoid wiping freshly persisted paired-node affinity.
@@ -471,10 +475,7 @@ export class SessionEngineLifecycle {
       parkReconnectInitFailure: (id, run, reason) => this.parkReconnectInitFailure(id, run, reason),
       // An engine failure (a replaced connection, a 403 close) leaves the account linked; one that cleared the account's
       // stores first keeps nothing all the same (see keeps in SessionEngineEventWiring).
-      evictAndForceDestroy: (id, engine) => {
-        this.retireKeeping(id, engine);
-        this.evictAndForceDestroy(id, engine);
-      },
+      evictAndForceDestroy: (id, engine) => this.evictFailedEngine(id, engine),
       trackPendingCredentialTeardown: (sessionName, raw) => this.trackPendingCredentialTeardown(sessionName, raw),
       reportRestrictionLifted: (id, lifted) => this.reportRestrictionLifted(id, lifted),
       claimStuckAuthRecovery: (id, engine) => {
@@ -531,6 +532,7 @@ export class SessionEngineLifecycle {
       nodeId: this.ownership?.nodeId,
       ownsPairing: this.ownership ? row => this.ownership!.ownsPairing(row) : undefined,
       bindingEpoch: id => this.bindingEpochs.get(id) ?? 0,
+      failedEviction: id => this.failedEvictions.get(id)?.done,
       forgetBindingEpoch: id => {
         this.bindingEpochs.delete(id);
         this.phoneWrites.forget(id);
@@ -680,6 +682,21 @@ export class SessionEngineLifecycle {
     retired.add(engine);
   }
 
+  /**
+   * Evict an engine that failed for good. As in stop(), a message it had already handed over is stored first: the engine
+   * stays registered for that long, its later events are ignored, and a start waits (see failedEvictions).
+   */
+  private evictFailedEngine(id: string, engine: IWhatsAppEngine): void {
+    this.retireKeeping(id, engine);
+    if (!this.messages.hasInboundCommits?.(id)) return this.evictAndForceDestroy(id, engine);
+    const done = this.messages.drainInboundCommits(id, INBOUND_COMMIT_DRAIN_STOP_MS).then(() => {
+      if (this.failedEvictions.get(id)?.engine === engine) this.failedEvictions.delete(id);
+      // A stop, force-kill or delete that came meanwhile has torn it down already.
+      if (this.isLiveEngine(id, engine)) this.evictAndForceDestroy(id, engine);
+    });
+    this.failedEvictions.set(id, { engine, done });
+  }
+
   // --- Fence delegates (SessionLifecycleFences) ------------------------------------------------
   // Same-named, same-signature forwarders onto the extracted unit, so every existing call site
   // below — and the spec invoking `trackPendingCredentialTeardown` by name — stays byte-identical.
@@ -816,10 +833,11 @@ export class SessionEngineLifecycle {
    * mutate the session that now belongs to a different — or no — engine. The registry is the
    * single source of truth for the active engine, so identity comparison closes both the
    * post-stop and the stale-generation (stop→start / reconnect-replace) windows the one-shot
-   * post-init guard does not cover.
+   * post-init guard does not cover. An engine that failed for good and only waits for its messages to
+   * be stored is registered but no longer live (see evictFailedEngine).
    */
   private isLiveEngine(id: string, engine: IWhatsAppEngine): boolean {
-    return this.engines.isLive(id, engine);
+    return this.engines.isLive(id, engine) && this.failedEvictions.get(id)?.engine !== engine;
   }
 
   /**
@@ -1037,7 +1055,7 @@ export class SessionEngineLifecycle {
         // TRUE for the duration of the teardown await is the sole deterministic block on a concurrent
         // start() (start() clears stoppingSessions rather than rejecting on it), so delete-first would
         // open a start()-during-teardown orphan-engine window.
-        const wasLive = this.engines.deleteIfLive(id, engine);
+        const wasLive = this.isLiveEngine(id, engine) && this.engines.deleteIfLive(id, engine);
         const reconnectState = this.reconnectStates.get(id);
         const reconnectAttempt = reconnectState?.started;
         // The teardown below can outlast a stop, a start or a later reconnect attempt, whose engine and
@@ -1947,8 +1965,7 @@ export class SessionEngineLifecycle {
       const deadEngine = this.engines.get(id);
       if (deadEngine) {
         // Its account stays linked, as after onError's terminal eviction.
-        this.retireKeeping(id, deadEngine);
-        this.evictAndForceDestroy(id, deadEngine);
+        this.evictFailedEngine(id, deadEngine);
       }
       // Terminal: drop the reconnect state too. Nothing fires again for this episode, and a stale
       // entry would keep isEngineActive() true: the ownership heartbeat would renew the claim on
@@ -2090,6 +2107,8 @@ export class SessionEngineLifecycle {
           // same tick. destroyWithEscalation escalates to a SIGKILL so the replacement browser can't
           // collide with the orphan (#1081); each step is bounded, so it can't wedge a second time.
           await this.fences.destroyWithEscalation(id, oldEngine);
+          // As in stop(): a message it had already handed over is stored before the replacement takes its place.
+          await this.messages.drainInboundCommits(id, INBOUND_COMMIT_DRAIN_STOP_MS);
           this.retireKeeping(id, oldEngine);
           this.engines.deleteIfLive(id, oldEngine);
           // A failed read of the old engine's report during that teardown armed a retry for it. The attempt that

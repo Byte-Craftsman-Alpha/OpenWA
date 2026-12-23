@@ -101,8 +101,10 @@ type OpenAPIBatchCancelResponseDto struct {
 }
 
 type OpenAPIBatchMessageErrorDto struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code              string  `json:"code"`
+	Message           string  `json:"message"`
+	Reason            *string `json:"reason,omitempty"`
+	RetryAfterSeconds *int64  `json:"retryAfterSeconds,omitempty"`
 }
 
 type OpenAPIBatchMessageResultDto struct {
@@ -270,6 +272,7 @@ type OpenAPIChatHistoryMessageDto struct {
 	BackgroundColor   *string                             `json:"backgroundColor,omitempty"`
 	Font              *float64                            `json:"font,omitempty"`
 	Media             *OpenAPIChatHistoryMediaDto         `json:"media,omitempty"`
+	HdCopyOf          *string                             `json:"hdCopyOf,omitempty"`
 	QuotedMessage     *OpenAPIChatHistoryQuotedMessageDto `json:"quotedMessage,omitempty"`
 	Poll              *OpenAPIChatHistoryPollDto          `json:"poll,omitempty"`
 	Location          *OpenAPIChatHistoryLocationDto      `json:"location,omitempty"`

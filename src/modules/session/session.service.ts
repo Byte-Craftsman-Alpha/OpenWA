@@ -15,6 +15,7 @@ import { ConfigService } from '@nestjs/config';
 import { isRemoteWorkerMode } from '../../config/serverless';
 import { PRUNE_PAUSE_MS_SQLITE, payloadRuns } from '../../common/utils/batched-prune';
 import { warmFind } from '../../database/off-thread-reads';
+import { writeAfterRestore } from '../../database/postgres-restore-lock';
 import { RecoveryQueue, isDatabaseUnavailable } from '../../common/utils/recovery-queue';
 import { RecoveryJournal } from '../../common/utils/recovery-journal';
 import { PluginLoaderService } from '../../core/plugins/plugin-loader.service';
@@ -389,7 +390,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       const hasSecret = typeof rawSecret === 'string' && rawSecret.trim().length > 0;
       if (!hasSecret) {
         this.logger.warn(
-          'SESSION_PROXY_SECRET is not set: paired-node routes forward caller credentials to the stored NODE_URL without verifying the target server; set SESSION_PROXY_SECRET (16+ chars, shared across all nodes) to verify peer membership and sign forwarded hops',
+          'SESSION_PROXY_SECRET is not set: requests forwarded to the node that runs or paired a session carry caller credentials to its stored NODE_URL without verifying the target server; set SESSION_PROXY_SECRET (16+ chars, shared across all nodes) to verify peer membership and sign forwarded hops',
           {
             nodeId,
             action: 'session_proxy_secret_missing',
@@ -828,7 +829,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
   }
 
   /**
-   * Project the opaque `config` column onto the four keys the gateway actually reads, resolved
+   * Project the opaque `config` column onto the five keys the gateway actually reads, resolved
    * through the same clamp the engine uses — so a legacy row holding an out-of-range value reports
    * what will really happen rather than what someone once wrote.
    */
@@ -2520,7 +2521,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       let from = 0;
       for (const run of await payloadRuns(this.messageRepository, 'metadata', ids)) {
         await warmFind(this.messageRepository, { where: { id: In(run) } });
-        await this.messageRepository.delete({ id: In(run) });
+        await writeAfterRestore(this.messageRepository, target => target.delete({ id: In(run) }));
         const removed = rows.slice(from, (from += run.length)).map(row => ({
           id: row.id,
           waMessageId: row.waMessageId,

@@ -21,7 +21,12 @@ import { createProxyDispatcher, hasUnauthenticatableSocks4Credentials } from '..
 import { type ConcurrencyLimiter } from '../../common/utils/concurrency-limiter';
 import { type createLogger } from '../../common/services/logger.service';
 import { BaileysAdapterConfig } from '../types/baileys.types';
-import { drainAuthFolder, useAtomicMultiFileAuthState } from './baileys-auth-store';
+import {
+  createScheduledMessageCache,
+  drainAuthFolder,
+  useAtomicMultiFileAuthState,
+  type ScheduledMessageCache,
+} from './baileys-auth-store';
 import {
   clearPostgresAuthState,
   isPostgresAuthStoreEnabled,
@@ -229,9 +234,9 @@ function createAbortableHttpsProxyAgent(proxyUrl: string, connectTimeoutMs: numb
 }
 
 /**
- * Build the Node-layer agent for a session egress proxy (#859). The WhatsApp WebSocket (`agent`) and
- * media uploads (`fetchAgent`) ride it; downloads and the version lookup go through global fetch,
- * which needs {@link createProxyDispatcher} instead. Credentials stay in the URL and are
+ * Build the Node-layer agent for a session egress proxy (#859). The WhatsApp WebSocket (`agent`), media
+ * uploads and the library's own downloads (`fetchAgent`) ride it; the adapter's downloads and the version
+ * lookup go through global fetch, which needs {@link createProxyDispatcher} instead. Credentials stay in the URL and are
  * authenticated on the socket itself, so none of the Chromium CDP auth timing the wwjs engine is
  * exposed to applies here. The scheme set matches the create-session DTO validator; anything else
  * (a pre-validation DB row) throws, failing the session closed rather than silently going direct.
@@ -485,7 +490,11 @@ export class BaileysLifecycle {
    */
   readonly groupMetadata = new GroupMetadataCache(groupMetadataCacheTtlMs());
 
+  /** The scheduled messages still sealed. */
+  private readonly scheduledMessages: ScheduledMessageCache;
+
   constructor(private readonly host: BaileysLifecycleHost) {
+    this.scheduledMessages = createScheduledMessageCache(this.host.authPath, this.host.logger);
     this.versionResolver = new BaileysVersionResolver({
       authDir: this.host.config.authDir || path.dirname(this.host.authPath),
       sessionId: this.host.config.sessionId,
@@ -702,9 +711,16 @@ export class BaileysLifecycle {
       if (this.intentionalClose) {
         return;
       }
+      const pairs = this.host.config.lidMappingStore;
       const auth = isPostgresAuthStoreEnabled(this.host.config.authStore)
         ? await usePostgresAuthState(this.host.config.sessionId, b, this.host.logger)
-        : await useAtomicMultiFileAuthState(this.host.authPath, b, this.host.logger);
+        : await useAtomicMultiFileAuthState(
+            this.host.authPath,
+            b,
+            this.host.logger,
+            undefined,
+            pairs?.readPhonesForLids && (lids => pairs.readPhonesForLids!(lids)),
+          );
       const { state, saveCreds } = auth;
       closeAuth = typeof auth.close === 'function' ? auth.close : undefined;
       if (closeAuth) {
@@ -813,12 +829,13 @@ export class BaileysLifecycle {
         version,
         browser: BAILEYS_BROWSER,
         printQRInTerminal: false,
-        // Session egress proxy (#859): the WS and media uploads share one agent; undefined = direct.
-        // Media downloads use fetchDispatcher() instead, since Baileys fetches them with global fetch.
+        // Session egress proxy (#859): the WS, media uploads and the downloads Baileys runs itself (the
+        // history-sync payload, the app-state external blobs) share one agent; undefined = direct. The
+        // adapter's own media downloads use fetchDispatcher() instead.
         agent: proxyAgent,
         fetchAgent: proxyAgent,
-        // The same dispatcher for the fetches Baileys runs off this config itself: the history-sync
-        // payload, the app-state external blobs, and a URL handed to a send (a product card image).
+        // The same dispatcher for the fetches Baileys runs off this config itself: a URL handed to a
+        // send (a product card image) and the catalog changes.
         // Without it they leave direct from the host IP even on a proxied session. `{}` is Baileys' own
         // default for the key, and is what an unproxied session gets.
         options: (fetchDispatcher ? { dispatcher: fetchDispatcher } : {}) as RequestInit,
@@ -837,6 +854,7 @@ export class BaileysLifecycle {
         // behavior. Note this only gates the on-connect presence: the typing / chat-state API still
         // sends per-chat presence for that call regardless.
         markOnlineOnConnect: process.env.BAILEYS_MARK_ONLINE_ON_CONNECT !== 'false',
+        scheduledMessageCache: this.scheduledMessages,
         // Baileys defaults this to `async () => undefined` (Defaults/index.js). Without a real
         // implementation, WhatsApp's message-retry protocol — triggered whenever a recipient's client
         // fails to decrypt on the first attempt — has nothing to resend, so the recipient is stuck on
@@ -1011,7 +1029,7 @@ export class BaileysLifecycle {
           const now: Partial<Chat>[] = [];
           for (const update of updates ?? []) {
             if (mayHoldOnlyNonContent(update, this.loadedLib)) this.hold(update, false);
-            else now.push(update);
+            else now.push(this.withRevealedCount(update));
           }
           this.applyChatUpdates(now, update => withoutNonContentMessage(update, this.loadedLib));
         });
@@ -1191,6 +1209,17 @@ export class BaileysLifecycle {
         return noContent > 0 ? withoutNonContentOnlyFlush(update, lib, noContent) : update;
       },
     );
+  }
+
+  /**
+   * The update of a scheduled message whose content just came, counting it as the unread message it is. Baileys counted
+   * it when it came sealed, and that count was taken out with the placeholder. A count the update carries stands: it is
+   * the placeholder's own, or that of another message of the flush, and it is an increment, not a total.
+   */
+  private withRevealedCount(update: Partial<Chat>): Partial<Chat> {
+    const id = update.messages?.[0]?.message?.key?.id;
+    if (!id || Object.hasOwn(update, 'unreadCount') || !this.scheduledMessages.revealing(id)) return update;
+    return { ...update, unreadCount: 1 };
   }
 
   /** Hold a chat that may hold only messages of no content until the messages of its flush have been seen. */

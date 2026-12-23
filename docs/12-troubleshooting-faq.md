@@ -299,7 +299,7 @@ initialization deadline, without it.
 
 **Cause:** WhatsApp added a passkey (WebAuthn) step to its companion linking handshake for some
 accounts. That step is enforced server-side inside the linking frames, which live in the engine
-libraries; neither whatsapp-web.js 1.34.8 nor Baileys 7.2.0 implements it, and OpenWA passes the
+libraries; neither whatsapp-web.js 1.34.8 nor Baileys 7.2.4 implements it, and OpenWA passes the
 QR string and the pairing-code request straight through to those libraries. There is no OpenWA-side
 fix, and nothing on the client side changes the outcome: switching engine, using a pairing code instead
 of a QR, or presenting a different client identity (`BAILEYS_BROWSER_NAME` or otherwise) all end at the
@@ -338,7 +338,7 @@ keeps the name it was paired with until it is re-linked. See the phone-number pa
 - From the fifth attempt, `lastError` on `GET /api/sessions/{sessionId}` names the same stage
 
 **What a first login does:** once the link is accepted the device logs in on a new connection.
-WhatsApp confirms the login, and the engine then generates its pre-keys (812 with Baileys 7.2.0),
+WhatsApp confirms the login, and the engine then generates its pre-keys (812 with Baileys 7.2.4),
 writes each one to the session's auth directory with a flush to disk, uploads them in one request of
 about 40 KB and activates the connection. Only then is the session `ready`. On a healthy host all of
 that takes a few seconds; Baileys gives the pre-key step 30. The `stage` on the drop line says how far
@@ -612,7 +612,7 @@ custom container that drops the `XDG_CONFIG_HOME` / `XDG_CACHE_HOME` setup or th
 
 **Cause D — Debian 12 OS Chromium SIGTRAP in non-root Pods.**
 If `Code: null` happens on Kubernetes, and the host kernel logs or `dmesg` shows `Trace/breakpoint trap (core dumped)` with exit code 133, the underlying Debian 12 OS `chromium` package has crashed due to strict non-root or seccomp constraints (even with `--no-zygote` or `Unconfined` seccomp).
-_Fix:_ On amd64, do not use the `chromium` package from Debian's `apt` — it SIGTRAPs under strict non-root/seccomp. Instead, download Chrome for Testing during the Docker build (`https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.107/linux64/chrome-linux64.zip`), check it against the sha256 the official `Dockerfile` pins, unzip it, and point `PUPPETEER_EXECUTABLE_PATH` to its `chrome-linux64/chrome`. (arm64 keeps Debian's `chromium`, which ships a native arm64 binary, by choice: Chrome for Testing publishes linux-arm64 builds only from 153, and the image has not moved arm64 to one.) The official `Dockerfile` implements this mixed approach.
+_Fix:_ On amd64, do not use the `chromium` package from Debian's `apt` — it SIGTRAPs under strict non-root/seccomp. Instead, download Chrome for Testing during the Docker build (`https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-linux64.zip`), check it against the sha256 the official `Dockerfile` pins, unzip it, and point `PUPPETEER_EXECUTABLE_PATH` to its `chrome-linux64/chrome`. (arm64 keeps Debian's `chromium`, which ships a native arm64 binary, by choice: Chrome for Testing publishes linux-arm64 builds only from 153, and the image has not moved arm64 to one.) The official `Dockerfile` implements this mixed approach.
 
 **Quick triage:** run `docker stats openwa-api`, click **Start**, and watch which resource spikes toward its
 limit the instant before the failure — that tells you A vs B. If neither moves and you see the crashpad
@@ -801,7 +801,7 @@ had existed:
 | `registration`      | while the session waited for a QR scan or a pairing code                                                                                                          |
 | `linked`            | right after the link was accepted                                                                                                                                 |
 | `login_unconfirmed` | before WhatsApp confirmed a linked device's login                                                                                                                 |
-| `login_confirmed`   | after WhatsApp confirmed the login and before the session opened; in between the engine stores and uploads its pre-keys (812 on a first login with Baileys 7.2.0) |
+| `login_confirmed`   | after WhatsApp confirmed the login and before the session opened; in between the engine stores and uploads its pre-keys (812 on a first login with Baileys 7.2.4) |
 | `open`              | after the session had opened                                                                                                                                      |
 
 The restart WhatsApp asks for once it has accepted a link (close `515`) is expected, and is logged on
@@ -1255,7 +1255,7 @@ curl -H "Authorization: Bearer $METRICS_TOKEN" \
 
 # Measured baselines vary sharply by engine and activity:
 # - Base process (no active sessions): ~143-188 MiB RSS
-# - Unlinked Baileys session: ~239 MiB RSS steady (browser-free, scales lightly)
+# - One light Baileys session: ~239 MiB RSS steady (browser-free, scales lightly)
 # - whatsapp-web.js (Chromium): ~300-500 MB when idle/light, higher during QR/init,
 #   and busy linked accounts can exceed 3 GiB RSS (beyond the default 2g Compose limit)
 ```
@@ -1492,7 +1492,7 @@ docker exec openwa-api curl http://host.docker.internal:8080
 
 **Q: How many sessions can I run?**
 
-> A: Depends on your server resources, engine, and account activity. Measured baselines show a no-session process takes `~143-188 MiB` RSS and an unlinked Baileys session sits around `~239 MiB` steady. With the default `whatsapp-web.js` engine (Chromium-based), idle or light sessions use ~300-500 MB RAM, whereas busy linked accounts can exceed `3 GiB` RSS on a single session (surpassing the default `2g` Compose `OPENWA_MEM_LIMIT` and `2Gi` Helm memory limit). As rough starting points for light `whatsapp-web.js` sessions:
+> A: Depends on your server resources, engine, and account activity. Measured baselines show a no-session process takes `~143-188 MiB` RSS and one light Baileys session sits around `~239 MiB` steady. With the default `whatsapp-web.js` engine (Chromium-based), idle or light sessions use ~300-500 MB RAM, whereas busy linked accounts can exceed `3 GiB` RSS on a single session (surpassing the default `2g` Compose `OPENWA_MEM_LIMIT` and `2Gi` Helm memory limit). As rough starting points for light `whatsapp-web.js` sessions:
 >
 > - 2GB RAM: 1-3 light sessions (raise `OPENWA_MEM_LIMIT` / `resources.limits.memory` above `2g`/`2Gi` for busy linked accounts)
 > - 4GB RAM: 4-8 light sessions

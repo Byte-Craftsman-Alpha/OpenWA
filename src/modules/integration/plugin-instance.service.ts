@@ -6,7 +6,7 @@ import { ModuleRef } from '@nestjs/core';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Not, QueryDeepPartialEntity, Repository } from 'typeorm';
 import { PluginInstance } from './entities/plugin-instance.entity';
-import { ConversationMapping } from './entities/conversation-mapping.entity';
+import { updateMappings } from './update-mappings';
 import { isUniqueViolation } from '../../common/utils/db-errors';
 import { isDatabaseUnavailable } from '../../common/utils/recovery-queue';
 import { awaitNoOpenTransaction } from '../../common/utils/shared-connection';
@@ -215,7 +215,7 @@ export class PluginInstanceService implements PluginInstancePort, OnModuleDestro
       throw new ServiceUnavailableException('Another database transaction stayed open. Retry the change.');
     }
     return this.repo.manager.transaction(async manager => {
-      if (postgres) await manager.query(lockInstancesSql(dataSource.options as { type?: string; schema?: string }));
+      if (postgres) await manager.query(lockInstancesSql(dataSource.options));
       return work(manager.withRepository(this.repo));
     });
   }
@@ -465,14 +465,14 @@ export class PluginInstanceService implements PluginInstancePort, OnModuleDestro
       return this.repo.manager.transaction(async manager => {
         // See exclusive(): this transaction also writes the conversation mappings, so it takes the table itself.
         if (this.repo.manager.dataSource.options.type === 'postgres') {
-          await manager.query(
-            lockInstancesSql(this.repo.manager.dataSource.options as { type?: string; schema?: string }),
-          );
+          await manager.query(lockInstancesSql(this.repo.manager.dataSource.options));
         }
         const id = `${pluginId}:${instanceId}`;
         const inst = await manager.findOneBy(PluginInstance, { id });
         if (!inst || !sessionScopeVisible(sessions, inst.sessionScope)) return null;
         const result = await manager.delete(PluginInstance, { id });
+        // They are pruned by age once the instance is gone, so their age starts here.
+        await updateMappings(manager, { pluginId, instanceId }, { updatedAt: () => 'CURRENT_TIMESTAMP' });
         // Its conversation mappings stay, so the same instance provisioned again keeps its provider
         // conversations. A takeover they hold does not: it is scoped to the chat, not to the plugin, and
         // with the instance gone nothing can hand the chat back, so it would keep every other plugin
@@ -488,8 +488,8 @@ export class PluginInstanceService implements PluginInstancePort, OnModuleDestro
               !(await manager.existsBy(PluginInstance, { pluginId, sessionScope: instanceId }))));
         const reach = sessions?.filter(s => served || s !== instanceId);
         if (reach?.length !== 0) {
-          await manager.update(
-            ConversationMapping,
+          await updateMappings(
+            manager,
             {
               pluginId,
               instanceId,
@@ -563,13 +563,15 @@ export class PluginInstanceService implements PluginInstancePort, OnModuleDestro
     const elsewhere = (await ownership?.heldByOtherNodes()) ?? [];
     const bound = new Set([...now, ...instances.flatMap(i => i.sessionScope ?? [])]);
     const served = new Set([...bound, ...elsewhere]);
-    await this.repo.manager.update(
-      ConversationMapping,
+    await updateMappings(
+      this.repo.manager,
       {
         pluginId,
         // An all-sessions activation left every session but the ones still served.
         sessionId: left ? In(left.filter(s => !served.has(s))) : Not(In([...served])),
-        handoverState: In(['human', 'closed']),
+        // A change also writes the rows no takeover holds, whose age for the retention prune starts here. The boot
+        // pass, which repeats, must not restart it.
+        ...(before ? {} : { handoverState: In(['human', 'closed']) }),
       },
       { handoverState: 'bot' },
     );

@@ -452,6 +452,11 @@ export class MessageProjector implements OnModuleDestroy {
     }
   }
 
+  /** Whether an accepted inbound commit of `sessionId` is still running. */
+  hasInboundCommits(sessionId: string): boolean {
+    return this.turns.hasSessionCommits(sessionId);
+  }
+
   /** Wait up to `timeoutMs` for accepted inbound commits of `sessionId` to finish before engine retirement. */
   drainInboundCommits(sessionId: string, timeoutMs: number): Promise<boolean> {
     return this.turns.drainSessionCommits(sessionId, timeoutMs);
@@ -468,6 +473,11 @@ export class MessageProjector implements OnModuleDestroy {
    */
   inFlightInbound(sessionId: string, waMessageId: string): Pick<IncomingMessage, 'chatId' | 'body'> | undefined {
     return this.turns.inFlightInbound(sessionId, waMessageId);
+  }
+
+  /** Whether a message of one of these chats is still in its hook chain, or waits to be written after it. */
+  hasMessageInFlight(sessionId: string, chatIds: readonly string[]): boolean {
+    return this.turns.hasMessageInFlight(sessionId, chatIds);
   }
 
   private removeDeletedStory(id: string, statusId: string, actor?: { participant?: string }): void {

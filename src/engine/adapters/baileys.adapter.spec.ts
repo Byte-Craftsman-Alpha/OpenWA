@@ -142,6 +142,7 @@ jest.mock('qrcode', () => {
 // The auth store takes the loaded library as an argument; route it through the library mock's
 // useMultiFileAuthState so the tests below keep controlling the auth state in one place.
 jest.mock('./baileys-auth-store', () => ({
+  ...jest.requireActual<typeof import('./baileys-auth-store')>('./baileys-auth-store'),
   useAtomicMultiFileAuthState: jest.fn((folder: string): unknown =>
     jest
       .requireMock<{ useMultiFileAuthState: (f: string) => unknown }>('@whiskeysockets/baileys')
@@ -3721,6 +3722,8 @@ describe('BaileysAdapter inbound fan-out', () => {
       ['EVENT_RSVP', { encEventResponseMessage: { eventCreationMessageKey: { id: 'EV1' } } }],
       ['EVENT_EDIT', { secretEncryptedMessage: { targetMessageKey: { id: 'EV1' }, secretEncType: 1 } }],
       ['ENC_COMMENT', { encCommentMessage: { targetMessageKey: { id: 'M1' } } }],
+      ['STATUS_NOTE', { statusNotificationMessage: { originalMessageKey: { id: 'ST1' }, type: 2 } }],
+      ['POLL_OPTION', { pollAddOptionMessage: { pollCreationMessageKey: { id: 'POLL1' } } }],
     ];
     const batch = (fromMe: boolean) => [
       ...nonContent.map(([id, message]) => ({
@@ -5471,6 +5474,12 @@ describe('BaileysAdapter inbound fan-out', () => {
       // The only noise key getContentType resolves to itself (it contains `Message` and is not excluded).
       ['a fast-ratchet sender-key distribution', { fastRatchetKeySenderKeyDistributionMessage: { groupId: 'g' } }],
       ['a message-history bundle', { messageHistoryBundle: { mimetype: 'application/octet-stream' } }],
+      ['the ring of a group call', { call: { callKey: 'Q0FMTDE=' } }],
+      ["a share of a group's root key", { groupRootKeyShare: { keys: [{ keyId: 'k1' }] } }],
+      [
+        "a chat's root secret",
+        { rootSecretDistributeMessage: { chatJid: '120363@g.us' }, messageContextInfo: { messageSecret: 'cw==' } },
+      ],
     ])('drops %s without emitting or storing it, and logs the drop', async (_label, message) => {
       const { onMessage, debug } = await fireLive('NOISE1', message);
       expect(onMessage).not.toHaveBeenCalled();
@@ -5487,8 +5496,12 @@ describe('BaileysAdapter inbound fan-out', () => {
     it.each<[string, Record<string, unknown>]>([
       ['a call log', { callLogMesssage: { isVideo: false, callOutcome: 1, durationSecs: 12 } }],
       ['a bare messageContextInfo', { messageContextInfo: { messageSecret: 'cw==' } }],
-    ])('emits and stores %s as unknown', async (_label, message) => {
-      const { onMessage } = await fireLive('UNK1', message);
+    ])('emits and stores %s as unknown, and logs what it holds', async (_label, message) => {
+      const { onMessage, debug } = await fireLive('UNK1', message);
+      expect(debug).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ action: 'baileys_keep_unmapped', msgId: 'UNK1', keys: Object.keys(message) }),
+      );
       expect(onMessage).toHaveBeenCalledTimes(1);
       // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
       expect((onMessage.mock.calls[0][0] as { type: string }).type).toBe('unknown');
@@ -5536,6 +5549,32 @@ describe('BaileysAdapter inbound fan-out', () => {
         expect.any(String),
         expect.objectContaining({ action: 'baileys_drop_non_content', contentType: 'pinInChatMessage' }),
       );
+    });
+
+    // Baileys hands a scheduled message over sealed when it arrives, and again under the same id with its text once
+    // WhatsApp releases the key. A stored placeholder would make the second one a repeat delivery.
+    it('waits for the text of a scheduled message instead of storing it sealed', async () => {
+      const { onMessage } = await fireLive('SCHED1', {
+        conditionalRevealMessage: { revealKeyId: 'rk1', encIv: 'aXY=', encPayload: 'cGF5bG9hZA==' },
+      });
+      expect(onMessage).not.toHaveBeenCalled();
+      expect(fakeStore.put).not.toHaveBeenCalled();
+
+      fakeSock.fire('messages.upsert', {
+        type: 'notify',
+        messages: [
+          {
+            key: { remoteJid: '120363@g.us', fromMe: false, id: 'SCHED1', participant: '628222@s.whatsapp.net' },
+            message: { conversation: 'happy new year' },
+            messageTimestamp: 1700003600,
+          },
+        ],
+      });
+      await new Promise(r => setImmediate(r));
+      expect(onMessage).toHaveBeenCalledTimes(1);
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+      expect(onMessage.mock.calls[0][0]).toMatchObject({ id: 'SCHED1', type: 'text', body: 'happy new year' });
+      expect(fakeStore.put).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -5703,6 +5742,23 @@ describe('BaileysAdapter media sends', () => {
       },
       uploadOption(),
     );
+  });
+
+  it.each([
+    [
+      'the last part of its URL',
+      { data: 'https://cdn.example/blobs/a1/Invoice%20December.pdf?x=1' },
+      'Invoice December.pdf',
+    ],
+    ['the name given', { data: 'https://cdn.example/a1.pdf', filename: 'Invoice.pdf' }, 'Invoice.pdf'],
+    ['file, for a URL without a name', { data: 'https://cdn.example/a1/' }, 'file'],
+    ['file, for bytes', { data: Buffer.from([1]) }, 'file'],
+  ])('names a document after %s', async (_what, media, fileName) => {
+    (loadRemoteMediaBuffer as jest.Mock).mockResolvedValue({ data: Buffer.from([9]), mimetype: 'application/pdf' });
+    const adapter = await ready();
+    await adapter.sendDocumentMessage('628111@s.whatsapp.net', { mimetype: 'application/pdf', ...media });
+    const [, content] = fakeSock.sendMessage.mock.calls[0] as [string, Record<string, unknown>];
+    expect(content.fileName).toBe(fileName);
   });
 
   it('fetches a URL data string through the SSRF-guarded loader', async () => {
@@ -6766,8 +6822,7 @@ describe('BaileysAdapter store-backed ops', () => {
   });
 
   // newsletterMetadata hands back the raw GraphQL node (parseNewsletterMetadata returns it as-is), nested
-  // under thread_metadata with string counts; only newsletterCreate flattens. Recorded live in
-  // scripts/patch-baileys-newsletter-create.spec.js.
+  // under thread_metadata with string counts; only newsletterCreate flattens. Recorded live.
   it('getChannelById maps the raw newsletterMetadata(jid) node → Channel (optionals only when present)', async () => {
     fakeSock.newsletterMetadata.mockResolvedValue({
       id: '120363N@newsletter',
@@ -8123,12 +8178,13 @@ describe('BaileysAdapter call events (call offer) + rejectCall', () => {
     jest.clearAllMocks();
   });
 
-  const readyWithCallEvents = async (): Promise<{ adapter: BaileysAdapter; onCall: jest.Mock }> => {
+  const readyWithCallEvents = async () => {
     const onCall = jest.fn();
+    const onCallOutcome = jest.fn();
     const adapter = newAdapter();
-    await adapter.initialize(noopCallbacks({ onCall }));
+    await adapter.initialize(noopCallbacks({ onCall, onCallOutcome }));
     fakeSock.fire('connection.update', { connection: 'open' });
-    return { adapter, onCall };
+    return { adapter, onCall, onCallOutcome };
   };
 
   const offer = (over: Record<string, unknown> = {}) => ({
@@ -8164,12 +8220,103 @@ describe('BaileysAdapter call events (call offer) + rejectCall', () => {
     });
   });
 
-  it('prefers callerPn over a lid caller for the neutral from', async () => {
+  it('names the caller WhatsApp put on the stanza, not the one written inside it', async () => {
     const { onCall } = await readyWithCallEvents();
 
-    fakeSock.fire('call', [offer({ from: '555@lid', callerPn: '628222@s.whatsapp.net' })]);
+    fakeSock.fire('call', [offer({ chatId: '555:3@lid', from: '777@lid', callerPn: '628222@s.whatsapp.net' })]);
+
+    expect(firstCallEvent(onCall).from).toBe('555@lid');
+  });
+
+  const pair = (phone: string, lid: string) => ({ list: [{ id: `${phone}@s.whatsapp.net`, lid }] });
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+
+  it('learns the number an offer gives for a new caller once WhatsApp confirms it', async () => {
+    const { adapter, onCall, onCallOutcome } = await readyWithCallEvents();
+    fakeSock.executeUSyncQuery.mockResolvedValueOnce(pair('628222', '555@lid'));
+
+    fakeSock.fire('call', [offer({ chatId: '555@lid', from: '555@lid', callerPn: '628222@s.whatsapp.net' })]);
+    expect(firstCallEvent(onCall).from).toBe('555@lid');
+    await settled();
+
+    await expect(adapter.resolveContactPhone('555@lid')).resolves.toBe('628222');
+
+    // Another tag of the same call keeps the id it was announced with; the next call carries the number.
+    const caller = { chatId: '555@lid', from: '555@lid', callerPn: '628222@s.whatsapp.net' };
+    fakeSock.fire('call', [offer(caller)]);
+    fakeSock.fire('call', [offer({ ...caller, status: 'timeout' })]);
+    expect(onCallOutcome).toHaveBeenCalledWith(expect.objectContaining({ from: '555@lid', outcome: 'missed' }));
+    fakeSock.fire('call', [offer({ ...caller, id: 'CALL2' })]);
+    expect(onCall).toHaveBeenLastCalledWith(expect.objectContaining({ callId: 'CALL2', from: '628222@c.us' }));
+    expect(onCall).toHaveBeenCalledTimes(2);
+  });
+
+  it('names a caller by the number WhatsApp reported for the lid on the stanza, and does not ask again', async () => {
+    const { adapter, onCall } = await readyWithCallEvents();
+    fakeSock.fire('lid-mapping.update', { lid: '555@lid', pn: '628222@s.whatsapp.net' });
+
+    fakeSock.fire('call', [offer({ chatId: '555:3@lid', from: '555:3@lid', callerPn: '628222@s.whatsapp.net' })]);
+    await settled();
 
     expect(firstCallEvent(onCall).from).toBe('628222@c.us');
+    expect(fakeSock.executeUSyncQuery).not.toHaveBeenCalled();
+    await adapter.rejectCall('CALL1');
+    expect(fakeSock.rejectCall).toHaveBeenCalledWith('CALL1', '555:3@lid');
+  });
+
+  it('does not name a caller by a number that was only looked up', async () => {
+    const { adapter, onCall } = await readyWithCallEvents();
+    const store = (
+      adapter as unknown as { sessionStore: { addLidMappings: (m: unknown[], reported: boolean) => void } }
+    ).sessionStore;
+    store.addLidMappings([{ lid: '555@lid', pn: '628222@s.whatsapp.net' }], false);
+
+    fakeSock.fire('call', [offer({ chatId: '555@lid', from: '555@lid' })]);
+
+    expect(firstCallEvent(onCall).from).toBe('555@lid');
+  });
+
+  it('keeps the reported number when the offer gives another one', async () => {
+    const { onCall } = await readyWithCallEvents();
+    fakeSock.fire('lid-mapping.update', { lid: '555@lid', pn: '628222@s.whatsapp.net' });
+    fakeSock.executeUSyncQuery.mockResolvedValueOnce(pair('628333', '777@lid'));
+
+    fakeSock.fire('call', [offer({ chatId: '555@lid', from: '777@lid', callerPn: '628333@s.whatsapp.net' })]);
+    await settled();
+
+    expect(firstCallEvent(onCall).from).toBe('628222@c.us');
+  });
+
+  it.each([
+    ['WhatsApp names another caller for it', () => Promise.resolve(pair('628222', '777@lid'))],
+    ['WhatsApp does not answer', () => Promise.reject(new Error('Connection Closed'))],
+  ])('does not learn the number of an offer when %s', async (_name, answer) => {
+    const { adapter } = await readyWithCallEvents();
+    fakeSock.executeUSyncQuery.mockImplementationOnce(answer);
+
+    fakeSock.fire('call', [offer({ chatId: '555@lid', from: '555@lid', callerPn: '628222@s.whatsapp.net' })]);
+    await settled();
+
+    expect(fakeSock.executeUSyncQuery).toHaveBeenCalledTimes(1);
+    await expect(adapter.resolveContactPhone('555@lid')).rejects.toThrow(LidNotMappedError);
+  });
+
+  it('announces and rejects a call by its caller when the creator inside it is this account', async () => {
+    const { adapter, onCall } = await readyWithCallEvents();
+
+    fakeSock.fire('call', [offer({ chatId: '555@lid', from: '628999@s.whatsapp.net' })]);
+
+    expect(firstCallEvent(onCall).from).toBe('555@lid');
+    await adapter.rejectCall('CALL1');
+    expect(fakeSock.rejectCall).toHaveBeenCalledWith('CALL1', '555@lid');
+  });
+
+  it('names the creator of a call whose stanza names a group', async () => {
+    const { onCall } = await readyWithCallEvents();
+
+    fakeSock.fire('call', [offer({ chatId: '120363000000000000@g.us', from: '555@lid', isGroup: true })]);
+
+    expect(firstCallEvent(onCall).from).toBe('555@lid');
   });
 
   // Baileys folds both the `offer` and `offer_notice` wire tags onto status 'offer' with the same
@@ -8252,12 +8399,12 @@ describe('BaileysAdapter call events (call offer) + rejectCall', () => {
 
   it('rejectCall passes the cached raw callFrom JID to the socket and evicts the entry', async () => {
     const { adapter } = await readyWithCallEvents();
-    fakeSock.fire('call', [offer({ from: '555@lid', callerPn: '628222@s.whatsapp.net' })]);
+    fakeSock.fire('call', [offer({ chatId: '555@lid', from: '555:3@lid' })]);
 
     await adapter.rejectCall('CALL1');
 
-    // The raw `from` (the lid JID), NOT the neutralized/phone twin — Baileys expects the wire id.
-    expect(fakeSock.rejectCall).toHaveBeenCalledWith('CALL1', '555@lid');
+    // The raw `from` (the lid JID with its device), not the neutral form: Baileys expects the wire id.
+    expect(fakeSock.rejectCall).toHaveBeenCalledWith('CALL1', '555:3@lid');
     await expect(adapter.rejectCall('CALL1')).rejects.toBeInstanceOf(CallNotFoundError);
   });
 
@@ -11273,7 +11420,7 @@ describe('BaileysAdapter chat writes keyed to a message (#1891)', () => {
       });
 
       // While the event buffer holds a history chunk or an upsert of the chat, the library merges the update into it: the
-      // chat then arrives with the message as its last, and with its time unless the chunk has a time of its own.
+      // chat then arrives with the message as its last, and with its time unless the chunk names a newer one.
       describe('when the library merged it into a history chunk or an upsert of the chat', () => {
         const merged = (content: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
           id: PHONE,
@@ -11756,26 +11903,37 @@ describe('BaileysAdapter catalog (#905)', () => {
     });
   });
 
-  // Baileys parses the <price> child with a unary +, so a catalog item without one arrives as NaN.
-  it('getProducts omits price and priceFormatted for a product without a price', async () => {
+  // Baileys reads a catalog item without a price as 0 with no currency, and one without an image as ''.
+  it('getProducts omits what the catalog does not carry for a product', async () => {
     const adapter = await ready();
-    fakeSock.getCatalog.mockResolvedValue({ products: [baileysProduct({ price: NaN })], nextPageCursor: undefined });
+    const bare = {
+      description: '',
+      price: 0,
+      currency: '',
+      imageUrls: { requested: '', original: '' },
+      retailerId: undefined,
+      url: undefined,
+    };
+    fakeSock.getCatalog.mockResolvedValue({ products: [baileysProduct(bare)], nextPageCursor: undefined });
 
     const { products } = await adapter.getProducts({ page: 1, limit: 10 });
 
-    expect(products[0]).not.toHaveProperty('price');
-    expect(products[0]).not.toHaveProperty('priceFormatted');
-    expect(JSON.parse(JSON.stringify(products[0]))).not.toHaveProperty('price');
+    expect(JSON.parse(JSON.stringify(products[0]))).toEqual({ id: 'p1', name: 'Coffee', url: '', isAvailable: true });
   });
 
-  // The <currency> child is read the same way, so an item without one arrives with currency undefined.
+  it('getProducts keeps a price of 0 that names its currency', async () => {
+    const adapter = await ready();
+    fakeSock.getCatalog.mockResolvedValue({ products: [baileysProduct({ price: 0 })], nextPageCursor: undefined });
+
+    const { products } = await adapter.getProducts({ page: 1, limit: 10 });
+
+    expect(products[0]).toMatchObject({ price: 0, currency: 'USD', priceFormatted: '$0.00' });
+  });
+
   it('getProducts omits currency and formats a bare price for a product without a currency', async () => {
     const adapter = await ready();
     fakeSock.getCatalog.mockResolvedValue({
-      products: [
-        baileysProduct({ price: 85000, currency: undefined }),
-        baileysProduct({ id: 'p2', price: NaN, currency: undefined }),
-      ],
+      products: [baileysProduct({ price: 85000, currency: '' })],
       nextPageCursor: undefined,
     });
 
@@ -11784,8 +11942,6 @@ describe('BaileysAdapter catalog (#905)', () => {
     expect(products[0]).not.toHaveProperty('currency');
     expect(products[0].price).toBe(85000);
     expect(products[0].priceFormatted).toBe('85,000');
-    expect(products[1]).not.toHaveProperty('currency');
-    expect(products[1]).not.toHaveProperty('priceFormatted');
   });
 
   it('getProduct returns the product with the matching id', async () => {
@@ -11839,9 +11995,12 @@ describe('BaileysAdapter catalog (#905)', () => {
     expect(res).toEqual({ id: 'M1', timestamp: 1700000005 });
   });
 
-  it('sendProduct sends a product without a price with no priceAmount1000, never NaN', async () => {
+  it('sendProduct sends a product without a price with no priceAmount1000', async () => {
     const adapter = await ready();
-    fakeSock.getCatalog.mockResolvedValue({ products: [baileysProduct({ price: NaN })], nextPageCursor: undefined });
+    fakeSock.getCatalog.mockResolvedValue({
+      products: [baileysProduct({ price: 0, currency: '' })],
+      nextPageCursor: undefined,
+    });
     fakeSock.sendMessage.mockResolvedValue({ key: { id: 'M1' }, messageTimestamp: 1700000005 });
     (loadRemoteMediaBuffer as jest.Mock).mockResolvedValueOnce({ data: PNG_BYTES, mimetype: 'image/png' });
 
@@ -12476,7 +12635,14 @@ describe('BaileysAdapter call outcomes', () => {
     const attempt = adapter.rejectCall(CALL_ID);
     // A new ring under the same id meanwhile owns the handle; the failed attempt must not replace it.
     fakeSock.fire('call', [
-      { id: CALL_ID, from: '628222@s.whatsapp.net', chatId: CALLER, status: 'offer', offline: false, date: new Date() },
+      {
+        id: CALL_ID,
+        from: '628222@s.whatsapp.net',
+        chatId: '628222@s.whatsapp.net',
+        status: 'offer',
+        offline: false,
+        date: new Date(),
+      },
     ]);
     fail(new Error('Connection Closed'));
     await expect(attempt).rejects.toThrow('Connection Closed');

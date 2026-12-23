@@ -20,6 +20,7 @@ import { MessageNotFoundError } from '../../common/errors/message-not-found.erro
 import { EngineRefusedError } from '../../common/errors/engine-refused.error';
 import { EngineTransportError } from '../../common/errors/engine-transport.error';
 import { loadRemoteMediaBuffer } from '../../common/media/load-remote-media';
+import { filenameFromUrl } from '../../common/media/media-url';
 import {
   SERIALIZED_MESSAGE_ID,
   canBePhoneNumber,
@@ -558,15 +559,7 @@ export async function loadRemoteMedia(url: string, sessionProxyUrl: string | und
   // `sessionProxyUrl` routes the fetch through this session's egress proxy (#1626); the browser's
   // own requests already ride Chromium's --proxy-server, this one is made by the gateway itself.
   const { data, mimetype } = await loadRemoteMediaBuffer(url, sessionProxyUrl);
-  // The pathname keeps its percent-encoding, and the recipient would see `Laporan%20Bulanan.pdf`. A
-  // malformed escape keeps the raw name, and a decoded slash is replaced so the label stays one name.
-  let filename = new URL(url).pathname.split('/').pop() || undefined;
-  try {
-    filename = filename && decodeURIComponent(filename).replace(/[/\\]/g, '_');
-  } catch {
-    // URIError: keep the raw basename.
-  }
-  return new MessageMedia(mimetype || 'application/octet-stream', data.toString('base64'), filename);
+  return new MessageMedia(mimetype || 'application/octet-stream', data.toString('base64'), filenameFromUrl(url));
 }
 
 /**
@@ -730,13 +723,20 @@ export const PAGE_RELOADED_DURING_SEND_MESSAGE =
   'WhatsApp Web reloaded its page while the message was being sent, and it may or may not have been sent. ' +
   'Check the chat before sending it again.';
 
+/** The same answer when the session left `ready` after that attempt: a disconnect, a stop or a logout. */
+export const SESSION_LOST_DURING_SEND_MESSAGE =
+  'The session was disconnected or stopped while the message was being sent, and it may or may not have been sent. ' +
+  'Check the chat before sending it again.';
+
 /**
- * A not-ready refusal as a send answers it once an attempt has run. The reload refusal carries a `code` and
- * `retryAfterSeconds` that tell a client to ask again, which is right only for a request that sent nothing, so here
- * it becomes a plain not-ready 409 that says the message may have been sent. Any other refusal is returned as it is.
+ * A not-ready refusal as a send answers it once an attempt has run. The refusal of a request that sent nothing says
+ * only that the session is not connected, and the reload one carries a `code` and `retryAfterSeconds` that tell a
+ * client to ask again, so here either becomes a plain not-ready 409 that says the message may have been sent. Any
+ * other error is returned as it is.
  */
 function afterAttempt<T>(error: T): T | EngineNotReadyError {
-  return error instanceof EnginePageReloadingError ? new EngineNotReadyError(PAGE_RELOADED_DURING_SEND_MESSAGE) : error;
+  if (error instanceof EnginePageReloadingError) return new EngineNotReadyError(PAGE_RELOADED_DURING_SEND_MESSAGE);
+  return error instanceof EngineNotReadyError ? new EngineNotReadyError(SESSION_LOST_DURING_SEND_MESSAGE) : error;
 }
 
 /**
@@ -1689,6 +1689,8 @@ export class WwebjsMessaging {
       out.isGroup = chatId.endsWith('@g.us');
       out.isStatusBroadcast = chatId === 'status@broadcast';
       out.kind = chatKind(chatId);
+      // As on the live path: the copy of a status is no status of its own.
+      if (out.isStatusBroadcast && out.hdCopyOf) continue;
       // buildIncomingMessageBase only fills `contact` from the raw payload's synchronous
       // notifyName, which is frequently absent on a history-fetched message object (unlike a
       // freshly delivered one). Without this, a group participant not in the account's own

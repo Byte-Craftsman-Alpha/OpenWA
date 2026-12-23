@@ -12,11 +12,13 @@ import {
   extractBaileysCommerce,
   extractBaileysContext,
   extractBaileysHdCopy,
+  isDroppedStatus,
   extractBaileysLocation,
   extractBaileysPoll,
   isBaileysCatalogShare,
   keyParticipant,
   normalizeBaileysContent,
+  unopenedInner,
 } from './baileys-message-mapper';
 import { toUnixSeconds } from './baileys-history';
 import {
@@ -33,7 +35,7 @@ import { createSilentLogger } from './baileys-logger';
 import type { BaileysEventsHost } from './baileys-event-types';
 
 /**
- * Re-upload requests one socket may leave unanswered. Baileys 7.2.0 `updateMediaMessage` calls
+ * Re-upload requests one socket may leave unanswered. Baileys 7.2.4 `updateMediaMessage` calls
  * `bindWaitForEvent` without a timeout and keeps two listeners on the socket's emitter until the phone
  * answers or the connection closes; Node warns at eleven.
  */
@@ -83,7 +85,7 @@ function unwrapForMediaDownload(b: Pick<typeof BaileysLib, 'normalizeMessageCont
   const raw = msg.message;
   if (!raw) return msg;
   const baileysNormalized = b.normalizeMessageContent(raw) ?? raw;
-  if (!baileysNormalized.audioStickerMessage?.message) return msg;
+  if (!unopenedInner(baileysNormalized)) return msg;
   const unwrapped = normalizeBaileysContent(raw, b.normalizeMessageContent);
   return unwrapped && unwrapped !== raw ? { ...msg, message: unwrapped } : msg;
 }
@@ -204,7 +206,7 @@ export function isWhatsAppMediaSource(
 
 /**
  * Whether a media fetch failed because its address expired: the host answers 404 or 410 and the
- * sender's phone has to upload the file again. Baileys 7.2.0 `downloadMediaMessage` reads both
+ * sender's phone has to upload the file again. Baileys 7.2.4 `downloadMediaMessage` reads both
  * `output.statusCode` (Boom) and numeric `status` before calling `reuploadRequest`; this helper
  * remains as a single-retry fallback if a download rejects with 404/410 without retrying.
  */
@@ -256,11 +258,10 @@ export class BaileysInboundMedia {
    */
   plannedMediaDownload(b: typeof BaileysLib | undefined, msg: WAMessage): boolean {
     if (!b) return true;
-    const ownStatusPost = msg.key.fromMe === true && msg.key.remoteJid === 'status@broadcast';
     const normalized = normalizeBaileysContent(msg.message, b.normalizeMessageContent);
     return (
       isBaileysMediaType(contentTypeOf(normalized, b.getContentType)) &&
-      !ownStatusPost &&
+      !isDroppedStatus(msg) &&
       !dropsAsEphemeral(msg, extractBaileysContext(normalized ?? {}).ephemeralDuration) &&
       isMediaDownloadEnabled() &&
       coerceDeclaredSize(mediaSubMessage(normalized ?? {})?.fileLength) <= inboundMediaMaxBytes()
@@ -564,7 +565,7 @@ export class BaileysInboundMedia {
     }
 
     // normalizeBaileysContent unwraps documentWithCaptionMessage / viewOnceMessage / ephemeralMessage /
-    // audioStickerMessage so we reach the inner media sub-message (needed BEFORE download for the
+    // lottieStickerMessage so we reach the inner media sub-message (needed BEFORE download for the
     // declared-size pre-gate).
     const normalizedContent = normalizeBaileysContent(content, b.normalizeMessageContent) ?? content;
     const subMessage = mediaSubMessage(normalizedContent);

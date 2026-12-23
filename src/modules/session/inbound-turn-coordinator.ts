@@ -403,6 +403,11 @@ export class InboundTurnCoordinator {
     });
   }
 
+  /** Whether an inbound commit of `sessionId` is in flight. */
+  hasSessionCommits(sessionId: string): boolean {
+    return this.inFlightCommits.has(sessionId);
+  }
+
   /** Wait up to `timeoutMs` for all in-flight inbound commits of `sessionId` to settle. */
   drainSessionCommits(sessionId: string, timeoutMs: number): Promise<boolean> {
     return this.drainCommits(() => [...(this.inFlightCommits.get(sessionId) ?? [])], timeoutMs, sessionId);
@@ -564,6 +569,14 @@ export class InboundTurnCoordinator {
     if (!entry?.quote) return undefined;
     // A revoked message lends no text, as its cleared row would not; the chatId still scopes the quote.
     return entry.revoked ? { chatId: entry.quote.chatId, body: '' } : entry.quote;
+  }
+
+  /** Whether a message of one of these chats is still in its hook chain, or waits to be written after it. */
+  hasMessageInFlight(sessionId: string, chatIds: readonly string[]): boolean {
+    for (const [key, { quote }] of this.inboundInFlight) {
+      if (quote && chatIds.includes(quote.chatId) && key.startsWith(`${sessionId}:`)) return true;
+    }
+    return false;
   }
 
   /** Take back a message not written yet: its row is stored cleared, and media waiting for room needs none. */

@@ -202,6 +202,7 @@ jobs:
       # jest's rootDir is src/, so the repo-level script specs run on the plain node runner and were
       # absent from the tag path entirely.
       - name: Run script unit tests
+        timeout-minutes: 10
         run: npm run test:scripts
 
       # The repo-file drift specs (docs, trees, gates) run on the branch path; a tag is the one
@@ -210,6 +211,7 @@ jobs:
         run: npm run test:docs
 
       - name: Run e2e smoke tests
+        timeout-minutes: 10
         run: npm run test:e2e
         env:
           REDIS_HOST: localhost
@@ -221,7 +223,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+        image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
         env:
           POSTGRES_USER: openwa
           POSTGRES_PASSWORD: openwa
@@ -299,6 +301,7 @@ jobs:
       # Runs every PostgreSQL-only and dialect-switched spec from the shared list in
       # scripts/run-pg-specs.mjs. TZ is deliberately not UTC, for the reason ci.yml states.
       - name: Postgres specs (every PostgreSQL-only and dialect-switched spec)
+        timeout-minutes: 15
         run: node scripts/run-pg-specs.mjs
         env:
           TZ: Asia/Jakarta
@@ -482,6 +485,7 @@ jobs:
 
       # Same lane as ci.yml's build job: inbound messages through the real Baileys library.
       - name: Run inbound messages through the real Baileys library
+        timeout-minutes: 10
         run: npm run test:engine-real
 
   # ──── Create GitHub Release ───────────────────────────────────────
@@ -531,7 +535,7 @@ jobs:
           fi
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           # Author the release as a real user (the PAT owner) instead of github-actions[bot].
           # Add a repo secret RELEASE_PAT — a fine-grained PAT scoped to this repo with

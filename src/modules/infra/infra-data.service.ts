@@ -41,8 +41,13 @@ import { ReKeyChatStatesBySessionId1786500000000 } from '../../database/migratio
 import { ScrubRevokedMessageContent1786900000000 } from '../../database/migrations/1786900000000-ScrubRevokedMessageContent';
 import { ScrubNonPhoneLidMappings1786950000000 } from '../../database/migrations/1786950000000-ScrubNonPhoneLidMappings';
 import { BackfillLegacyMessageTypes1791300000000 } from '../../database/migrations/1791300000000-BackfillLegacyMessageTypes';
+import { DropUnreportedLidMappings1793400000000 } from '../../database/migrations/1793400000000-DropUnreportedLidMappings';
 import { holdRestoreLock, sessionsBeingDeleted } from '../../database/postgres-restore-lock';
 import { Session as SessionEntity, SessionStatus } from '../session/entities/session.entity';
+import { Message } from '../message/entities/message.entity';
+import { MessageBatch } from '../message/entities/message-batch.entity';
+import { StatusUpdate } from '../status-store/entities/status-update.entity';
+import { WebhookOutboxEvent } from '../webhook/entities/webhook-outbox-event.entity';
 import { In } from 'typeorm';
 import type { BetterSqlite3DataSourceOptions } from 'typeorm/driver/better-sqlite3/BetterSqlite3DataSourceOptions';
 import { checkpointOffThread } from '../../database/sqlite-checkpoint';
@@ -1604,6 +1609,7 @@ export class InfraDataService implements OnApplicationBootstrap, OnModuleDestroy
 
       // Read inside the transaction, used once it has committed.
       const removedSessionIds = new Set(retired.map(({ id }) => id));
+      const retiredLate: typeof retired = [];
       let previousPluginBindings: Parameters<ScopeBindingService['resyncAfterImport']>[0] = [];
       let counts = {} as TableCounts;
       // Undefined once committed, otherwise the answer of a restore that rolled back.
@@ -1725,6 +1731,13 @@ export class InfraDataService implements OnApplicationBootstrap, OnModuleDestroy
               this.logger.debug('Skipped clearing a table that does not exist during import', { table });
             }
           };
+          // Taken on PostgreSQL before a row of the table is cleared, and held to the commit, so a write of it waits here
+          // holding nothing. Any later, it would wait for a row or a session this restore deletes while the restore came
+          // to wait for it; and one of a row the archive holds, committed meanwhile, would fail the restore's own insert.
+          const lockTable = async (table: string, mode = 'SHARE ROW EXCLUSIVE'): Promise<void> => {
+            if (!isPostgres || !(await queryRunner.hasTable(table))) return;
+            await queryRunner.query(`LOCK TABLE ${tableRef(table)} IN ${mode} MODE`);
+          };
           // The INSERTs below are written once, in Postgres' `$N` placeholder form. better-sqlite3 differs
           // from the legacy sqlite3 driver on raw queries in two ways: SQLite parses `$N` as a NAMED
           // parameter, which cannot be bound from the positional array TypeORM passes through (RangeError),
@@ -1747,16 +1760,20 @@ export class InfraDataService implements OnApplicationBootstrap, OnModuleDestroy
           await clearTable('messages');
           await clearTable('message_batch_results');
           await clearTable('message_batches');
+          await lockTable('templates');
           await clearTable('templates');
+          await lockTable('baileys_stored_messages');
           await clearTable('baileys_stored_messages');
           await clearTable('automation_rules');
           await clearTable('pacing_chat_spellings');
           // lid_mappings is not a FK to sessions, so the sessions DELETE below won't clear it; clear it
           // explicitly so a restore replaces the cache rather than colliding on existing lid PKs.
+          await lockTable('lid_mappings');
           await clearTable('lid_mappings');
           // chat_states is the same case: PK (sessionId, chatId), no FK to sessions, so the sessions DELETE
           // does not reach it. Without this, a restore onto an instance that already holds chat_states rows
           // collides on those PKs and the all-or-nothing gate rolls the whole import back.
+          await lockTable('chat_states');
           await clearTable('chat_states');
           // The runtime plugin bindings (activeSessions, per-session config) were projected from the rows
           // about to be deleted. Remember which scopes they bound so the post-commit resync can retire
@@ -1789,6 +1806,8 @@ export class InfraDataService implements OnApplicationBootstrap, OnModuleDestroy
           // Integration Fabric + both DLQs: none carry an FK constraint to sessions (sessionId is provenance),
           // so clearing them here before the sessions DELETE keeps the replace-semantics complete.
           await clearTable('plugin_instances');
+          // Exclusive: a write of several mappings locks their rows before it changes one (see update-mappings).
+          await lockTable('conversation_mappings', 'EXCLUSIVE');
           await clearTable('conversation_mappings');
           await clearTable('ingress_events');
           await clearTable('webhook_delivery_failures');
@@ -1815,6 +1834,7 @@ export class InfraDataService implements OnApplicationBootstrap, OnModuleDestroy
           // Read through the SAME queryRunner (a repository would take a second connection and self-
           // deadlock on Postgres) and tolerate the columns being absent, so a database whose ownership
           // migration has been rolled back still imports.
+          await lockTable('sessions');
           const preservedOwnership = await readSessionOwnership(queryRunner);
           // Stamped AFTER the read, so the remaining lease time carried forward later is measured from
           // the latest moment these values are known to have been true — never longer than they were.
@@ -1825,8 +1845,11 @@ export class InfraDataService implements OnApplicationBootstrap, OnModuleDestroy
           const preDeleteSessions = (await queryRunner.query(`SELECT "id" FROM ${tableRef('sessions')}`)) as
             Array<{ id: string }> | undefined;
           for (const { id } of preDeleteSessions ?? []) {
-            if (!importedSessionIds.has(id) && !leftRunning.has(id)) removedSessionIds.add(id);
+            if (importedSessionIds.has(id) || leftRunning.has(id) || removedSessionIds.has(id)) continue;
+            removedSessionIds.add(id);
+            retiredLate.push({ id, writes: closeSessionWrites(this.dataDataSource, id) });
           }
+          retired.push(...retiredLate);
 
           await deleteRows('sessions');
 
@@ -1931,7 +1954,8 @@ export class InfraDataService implements OnApplicationBootstrap, OnModuleDestroy
           }
 
           // The same holds for the 0.24.0 scrubs: an archive taken before them restores revoked messages
-          // with their media, quote and reactions, and lid mappings with a broadcast id as the phone.
+          // with their media, quote and reactions, and lid mappings with a broadcast id as the phone. And for the
+          // pairs 0.41.3 dropped because they were only looked up.
           if (warnings.length === 0) {
             try {
               await eachMessageRange(async range => {
@@ -1941,6 +1965,7 @@ export class InfraDataService implements OnApplicationBootstrap, OnModuleDestroy
                 await BackfillLegacyMessageTypes1791300000000.backfill(queryRunner, range);
               });
               await ScrubNonPhoneLidMappings1786950000000.scrub(queryRunner);
+              await DropUnreportedLidMappings1793400000000.scrub(queryRunner);
             } catch (error) {
               warnings.push(`Failed to clean restored rows: ${error instanceof Error ? error.message : String(error)}`);
             }
@@ -2107,6 +2132,24 @@ export class InfraDataService implements OnApplicationBootstrap, OnModuleDestroy
         // Release hold, restoring promise, and sanitization strictly BEFORE resyncAfterImport() so
         // resyncAfterImport -> awaitAllPendingSanitizations cannot deadlock with sanitizeForBaseRedirect -> awaitNoOpenTransaction.
         await endRestore();
+      }
+
+      // What such a session was still storing when its writes closed can land after the clears above, with no session
+      // row to belong to. Waited for only now: on SQLite those writes wait for the connection the restore held.
+      await Promise.all(retiredLate.map(({ writes }) => writes.drain()));
+      try {
+        const sessionId = In(retiredLate.map(({ id }) => id));
+        for (const entity of retiredLate.length > 0 ? [Message, WebhookOutboxEvent, MessageBatch, StatusUpdate] : []) {
+          await this.dataDataSource.getRepository<{ sessionId: string }>(entity).delete({ sessionId });
+        }
+        // A chat state is written under no scope, so one can land late for any session the restore removed.
+        for (const id of removedSessionIds) await this.chatStateStore?.clearSession(id);
+      } catch (error) {
+        this.logger.warn('Rows a removed session stored while the restore ran could not be deleted', {
+          action: 'infra_import_late_rows_failed',
+          sessionIds: [...removedSessionIds],
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
 
       // Plugin runtime bindings are projected from plugin_instances rows and saved to the plugin

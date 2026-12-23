@@ -1,8 +1,8 @@
 import { promises as fsp } from 'fs';
 import * as path from 'path';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import type * as BaileysLib from '@whiskeysockets/baileys';
-import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from '@whiskeysockets/baileys';
+import type { AuthenticationCreds, AuthenticationState, CacheStore, SignalDataTypeMap } from '@whiskeysockets/baileys';
 import { type createLogger } from '../../common/services/logger.service';
 
 /** The parts of the lazily loaded Baileys module the store needs (Baileys is ESM-only, never imported here). */
@@ -25,6 +25,12 @@ const MESSAGE_SECRETS_FILE = 'message-secrets.json';
 const LEGACY_SECRET_PREFIX = 'message-secret-';
 const LEGACY_MIGRATION_CONCURRENCY = 64;
 const KEY_IO_CONCURRENCY = 32;
+/** Written once the pairs stored in a folder were checked; see {@link dropUnreportedPairs}. */
+const PAIRS_CHECKED_FILE = 'pairs-checked';
+const STORED_PAIR = /^lid-mapping-(\d+)(_reverse)?\.json$/;
+
+/** The phone WhatsApp reported for each of these bare lids, or null; rejects when that cannot be read. */
+type PhonesForLids = (lids: string[]) => Promise<Record<string, string | null>>;
 
 interface StoredMessageSecret {
   value: unknown;
@@ -170,6 +176,158 @@ async function runBatched<T>(items: readonly T[], concurrency: number, fn: (item
   }
 }
 
+/** Where a session's sealed scheduled messages are kept, one file each. */
+const SCHEDULED_MESSAGES_DIR = 'scheduled-messages';
+/** How long one waits for its key: the default of Baileys' own cache, which is WhatsApp Web's. */
+const SCHEDULED_MESSAGE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** Any contact can send them, so past either bound the oldest go first. */
+const SCHEDULED_MESSAGE_MAX_ENTRIES = 10_000;
+const SCHEDULED_MESSAGE_MAX_BYTES = 64 * 1024 * 1024;
+
+/** How long after its key a scheduled message's content may still sit in Baileys' event buffer. */
+const REVEAL_WINDOW_MS = 5 * 60 * 1000;
+
+export interface ScheduledMessageCache extends CacheStore {
+  /** Whether Baileys looked up the received message of this id for its key moments ago, so its content follows. */
+  revealing(messageId: string): boolean;
+}
+
+/**
+ * Baileys' cache of scheduled messages, kept in the session's auth folder: a message comes sealed when it is scheduled
+ * and its key only when it is due, so one held in memory alone was lost with every restart in between. Not tied to one
+ * open of the auth state, as it outlives the sockets of a session. The folder is deleted with the auth folder and never
+ * creates it.
+ */
+export function createScheduledMessageCache(
+  authFolder: string,
+  logger: Pick<ReturnType<typeof createLogger>, 'warn'>,
+  bounds: { maxEntries?: number; maxBytes?: number; now?: () => number } = {},
+): ScheduledMessageCache {
+  const folder = path.join(authFolder, SCHEDULED_MESSAGES_DIR);
+  const now = bounds.now ?? Date.now;
+  const maxEntries = bounds.maxEntries ?? SCHEDULED_MESSAGE_MAX_ENTRIES;
+  const maxBytes = bounds.maxBytes ?? SCHEDULED_MESSAGE_MAX_BYTES;
+  const looked = new Map<string, number>();
+  // The key holds an id the sender chose, which may be any text of any length.
+  const nameOf = (key: string): string => `${createHash('sha256').update(key).digest('hex')}.json`;
+  const remove = (name: string): Promise<void> => {
+    const file = path.join(folder, name);
+    return serialized(file, () => fsp.rm(file, { force: true }));
+  };
+  const warn = (message: string, err: unknown): void =>
+    logger.warn(message, { folder, error: err instanceof Error ? err.message : String(err) });
+
+  /** The files oldest first, read once and kept up to date by this process's own writes. */
+  let files: Promise<Map<string, { at: number; size: number }>> | undefined;
+  const listed = (): NonNullable<typeof files> => {
+    files ??= (async () => {
+      const names = await fsp.readdir(folder).catch((err: unknown): string[] => {
+        if (isMissing(err)) return [];
+        throw err;
+      });
+      const found: Array<[string, { at: number; size: number }]> = [];
+      await runBatched(names, KEY_IO_CONCURRENCY, async name => {
+        const st = await fsp.stat(path.join(folder, name)).catch(() => undefined);
+        if (st) found.push([name, { at: st.mtimeMs, size: st.size }]);
+      });
+      return new Map(found.sort((a, b) => a[1].at - b[1].at));
+    })();
+    files.catch(() => (files = undefined));
+    return files;
+  };
+
+  return {
+    async get<T>(key: string): Promise<T> {
+      const file = path.join(folder, nameOf(key));
+      let entry: { at: number; value: T };
+      try {
+        entry = JSON.parse(await serialized(file, () => fsp.readFile(file, 'utf-8'))) as typeof entry;
+      } catch (err) {
+        if (!isMissing(err)) warn('A scheduled message kept for its time could not be read', err);
+        return undefined as T;
+      }
+      if (now() - entry.at > SCHEDULED_MESSAGE_MAX_AGE_MS) return undefined as T;
+      const message = (entry.value as { key?: { id?: string; fromMe?: boolean } } | null)?.key;
+      if (message?.id && !message.fromMe) {
+        for (const [id, at] of looked) if (now() - at > REVEAL_WINDOW_MS) looked.delete(id);
+        looked.set(message.id, now());
+      }
+      return entry.value;
+    },
+    async set<T>(key: string, value: T): Promise<void> {
+      const name = nameOf(key);
+      const file = path.join(folder, name);
+      const json = JSON.stringify({ at: now(), value });
+      try {
+        const all = await listed();
+        await serialized(file, async () => {
+          // Not recursive: a session deleted meanwhile must not get its folder back.
+          await fsp.mkdir(folder).catch((err: unknown) => {
+            if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err;
+          });
+          await writeFileAtomic(file, json);
+        });
+        all.delete(name);
+        all.set(name, { at: now(), size: Buffer.byteLength(json) });
+        let bytes = 0;
+        for (const { size } of all.values()) bytes += size;
+        let early = 0;
+        for (const [oldest, { at, size }] of all) {
+          const expired = now() - at > SCHEDULED_MESSAGE_MAX_AGE_MS;
+          if (!expired && all.size <= maxEntries && bytes <= maxBytes) break;
+          if (!expired) early++;
+          all.delete(oldest);
+          bytes -= size;
+          await remove(oldest);
+        }
+        if (early) logger.warn('Too many scheduled messages are waiting; the oldest will not be reported', { early });
+      } catch (err) {
+        warn('A scheduled message could not be kept for its time and may not be reported', err);
+      }
+    },
+    async del(key: string): Promise<void> {
+      const name = nameOf(key);
+      try {
+        await remove(name);
+        (await files)?.delete(name);
+      } catch (err) {
+        warn('A scheduled message that is done with could not be deleted', err);
+      }
+    },
+    async flushAll(): Promise<void> {
+      files = undefined;
+      await fsp.rm(folder, { recursive: true, force: true });
+    },
+    revealing: (messageId: string): boolean => now() - (looked.get(messageId) ?? -Infinity) <= REVEAL_WINDOW_MS,
+  };
+}
+
+/**
+ * Baileys 7.1.1 to 7.2.0 also stored phone and lid pairs WhatsApp had not reported, and Baileys answers from its store
+ * before it asks WhatsApp. Once per folder, this deletes every stored pair that was not reported; Baileys asks for one
+ * of those again when it next needs it.
+ */
+async function dropUnreportedPairs(folder: string, phonesForLids: PhonesForLids): Promise<void> {
+  const names = await fsp.readdir(folder);
+  if (names.includes(PAIRS_CHECKED_FILE)) return;
+  const pairs: Array<{ file: string; lid: string; phone: string }> = [];
+  await runBatched(names, KEY_IO_CONCURRENCY, async name => {
+    const [, user, reverse] = STORED_PAIR.exec(name) ?? [];
+    if (!user) return;
+    const file = path.join(folder, name);
+    // A file that cannot be read names no pair, and goes as an unreported one does.
+    const other = await fsp.readFile(file, 'utf-8').then(
+      raw => raw.replace(/\D/g, ''),
+      () => '',
+    );
+    pairs.push(reverse ? { file, lid: user, phone: other } : { file, lid: other, phone: user });
+  });
+  const phones = await phonesForLids([...new Set(pairs.map(pair => pair.lid))]);
+  const unreported = pairs.filter(({ lid, phone }) => phones[lid] !== phone);
+  await runBatched(unreported, KEY_IO_CONCURRENCY, ({ file }) => fsp.rm(file, { force: true }));
+  await writeFileAtomic(path.join(folder, PAIRS_CHECKED_FILE), '');
+}
+
 /**
  * Baileys' multi-file auth state (same folder layout and file names as its useMultiFileAuthState,
  * so existing auth dirs load unchanged) with three differences: every write is atomic; a
@@ -178,12 +336,14 @@ async function runBatched<T>(items: readonly T[], concurrency: number, fn: (item
  * and `message-secret` keys are stored in a single bounded LRU+TTL file (`message-secrets.json`) with
  * coalesced atomic writes rather than one file per message. A creds.json that cannot be read for
  * another reason (EACCES, EIO) fails the connect rather than relinking.
+ * Given `phonesForLids`, a linked folder's stored pairs are checked once; see {@link dropUnreportedPairs}.
  */
 export async function useAtomicMultiFileAuthState(
   folder: string,
   lib: BaileysAuthLib,
   logger: Pick<ReturnType<typeof createLogger>, 'warn' | 'error'>,
   options?: MessageSecretStoreOptions,
+  phonesForLids?: PhonesForLids,
 ): Promise<{ state: AuthenticationState; saveCreds: () => Promise<void>; close: () => Promise<void> }> {
   const { BufferJSON, proto, initAuthCreds } = lib;
   const maxSecretEntries = Math.max(1, options?.maxEntries ?? DEFAULT_MESSAGE_SECRET_MAX_ENTRIES);
@@ -445,6 +605,15 @@ export async function useAtomicMultiFileAuthState(
       }
       if (!flushed) break;
     }
+  }
+
+  if (creds.me && phonesForLids) {
+    await dropUnreportedPairs(folder, phonesForLids).catch(err =>
+      logger.warn('Could not check the stored phone and lid pairs; the next connect tries again', {
+        folder,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
   }
 
   // Load bounded message-secrets.json and migrate/remove any pre-existing per-key message-secret-*.json files.

@@ -2990,6 +2990,22 @@ describe('every workflow job declares a bounded timeout', () => {
 });
 
 /**
+ * An image pulled by digest is not found by its tag alone. The guard named only the tag, so it asked Docker
+ * Hub again for the image the steps before it had pulled, and a 502 there failed the job.
+ */
+describe('the chart guard renders with the helm image the workflow steps pull', () => {
+  const helmImages = (file: string): string[] => [
+    ...new Set(fs.readFileSync(file, 'utf8').match(/alpine\/helm:[\w.@:-]+/g)),
+  ];
+
+  it.each(['ci.yml', 'release.yml'])('%s', file => {
+    const pulled = helmImages(path.join(workflowDir, file));
+    expect(pulled).toEqual([expect.stringMatching(/@sha256:[0-9a-f]{64}$/)]);
+    expect(helmImages(path.join(__dirname, '..', '..', 'scripts', 'check-chart-behaviour.mjs'))).toEqual(pulled);
+  });
+});
+
+/**
  * A job that names no `permissions` of its own inherits the workflow's block, and no job-level check sees
  * that: `contents: write` or `write-all` there would hand the token to every lint, test and build job of the
  * file, and a missing block falls back to the repository default, which may be read-write. Every workflow
@@ -3125,6 +3141,31 @@ describe('the dashboard unit tests are bounded', () => {
     }
     expect(unitTestProblems(named)).toEqual(['0 steps certainly run the unit tests, expected 1']);
   });
+});
+
+/**
+ * jest with one worker and node:test wait for every connection a failed test left open. A failed PostgreSQL
+ * spec once held its job to the job's own limit that way, and GitHub reports such a job as cancelled. A bound
+ * on the step reports it as failed. Forcing the exit instead would hide a leak in a run that passes.
+ */
+describe('the test steps a failed test can keep running are bounded', () => {
+  type TimedWorkflow = { jobs?: Record<string, { steps?: (Step & { 'timeout-minutes'?: unknown })[] }> };
+  const commands = [
+    'npm run test:scripts',
+    'npm run test:e2e',
+    'node scripts/run-pg-specs.mjs',
+    'npm run test:engine-real',
+  ];
+
+  it.each(['ci.yml', 'release.yml'].flatMap(file => commands.map(command => [file, command])))(
+    '%s bounds the step that runs %s',
+    (file, command) => {
+      const workflow: TimedWorkflow = workflowOf(file);
+      const steps = Object.values(workflow.jobs ?? {}).flatMap(job => job.steps ?? []);
+      const bounds = steps.filter(step => step.run?.trim() === command).map(step => typeof step['timeout-minutes']);
+      expect(bounds).toEqual(['number']);
+    },
+  );
 });
 
 /**

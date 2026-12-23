@@ -3449,6 +3449,8 @@ describe('BaileysEvents poll votes', () => {
       { pollCreationMessageV3: pollContent },
       { pollCreationMessageV4: { message: { pollCreationMessageV3: pollContent } } },
       { pollCreationMessageV5: pollContent },
+      { pollCreationMessageV6: pollContent },
+      { groupMentionedMessage: { message: { pollCreationMessageV3: pollContent } } },
       { ephemeralMessage: { message: { pollCreationMessageV3: pollContent } } },
     ];
 
@@ -5049,7 +5051,7 @@ describe('BaileysEvents channel post acknowledgement', () => {
     const updateStoredMessage = jest.fn().mockRejectedValue(new Error('database unavailable'));
     const events = new BaileysEvents(makeHost({ updateStoredMessage }));
 
-    expect(() => events.handleMessagesUpdate(acknowledged('7001') as never)).not.toThrow();
+    expect(() => events.handleMessagesUpdate(acknowledged('7001'))).not.toThrow();
     await flush();
 
     expect(updateStoredMessage).toHaveBeenCalledTimes(1);

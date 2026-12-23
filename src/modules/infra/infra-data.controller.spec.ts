@@ -802,11 +802,17 @@ describe('InfraDataController.importData round-trips export-data (no silent mess
     // transaction (a lock wait keeps its bound).
     expect(sessionSettings).toEqual(['SET LOCAL statement_timeout = 0', 'SET LOCAL lock_timeout = 30000']);
     // An instance written between the import's read of the rows and its delete would be dropped unread, and a session
-    // delete or a chat spelling a send stores meanwhile could deadlock the restore.
+    // delete, or a write of any of the other tables meanwhile, could deadlock the restore.
     expect(locks).toEqual([
       'SELECT pg_advisory_xact_lock($1, hashtext($2))',
       'LOCK TABLE pacing_chat_spellings IN SHARE ROW EXCLUSIVE MODE',
+      'LOCK TABLE templates IN SHARE ROW EXCLUSIVE MODE',
+      'LOCK TABLE baileys_stored_messages IN SHARE ROW EXCLUSIVE MODE',
+      'LOCK TABLE lid_mappings IN SHARE ROW EXCLUSIVE MODE',
+      'LOCK TABLE chat_states IN SHARE ROW EXCLUSIVE MODE',
       'LOCK TABLE plugin_instances IN SHARE ROW EXCLUSIVE MODE',
+      'LOCK TABLE conversation_mappings IN EXCLUSIVE MODE',
+      'LOCK TABLE sessions IN SHARE ROW EXCLUSIVE MODE',
     ]);
   });
 
@@ -1957,7 +1963,8 @@ describe('InfraDataController.import/export preserves every data-DB table', () =
     expect((await lidRepo.findOneByOrFail({ lid: '222' })).isReported).toBe(false);
 
     const mappings = (dump.tables as unknown as { lidMappings: { isReported?: boolean | number }[] }).lidMappings;
-    for (const mapping of mappings) delete mapping.isReported;
+    for (const mapping of mappings)
+      Object.assign(mapping, { isReported: undefined, updatedAt: '2026-10-01 00:00:00.000' });
     const legacy = await controller.importData({ tables: dump.tables });
     expect(legacy.warnings).toEqual([]);
     expect((await lidRepo.findOneByOrFail({ lid: '111' })).isReported).toBe(false);
@@ -3005,7 +3012,7 @@ describe('InfraDataController.importData status_updates + runtime reconciliation
 
   // The revoked-content and lid-mapping scrubs have already run on the target too, so rows restored
   // from an archive taken before them are cleaned by the import itself.
-  it('clears restored revoked messages and drops restored lid mappings whose phone is not a number', async () => {
+  it('clears restored revoked messages and drops restored lid mappings that name no number or were only looked up', async () => {
     await seedSession('s1');
     const dump = await build().exportData().then(readExport);
     const at = dump.tables.sessions[0].updatedAt;
@@ -3028,13 +3035,19 @@ describe('InfraDataController.importData status_updates + runtime reconciliation
       mediaPath: `media/s1/${id}.jpg`,
       mediaMimetype: 'image/jpeg',
     });
-    const lid = (id: string, phone: string) => ({ lid: id, phone, sessionId: 's1', updatedAt: at });
+    const lid = (id: string, phone: string, isReported = true) => ({
+      lid: id,
+      phone,
+      sessionId: 's1',
+      updatedAt: at,
+      isReported,
+    });
 
     const res = await build().importData({
       tables: {
         ...dump.tables,
         messages: [message('revoked', 'c@c.us', 'revoked'), message('kept', '120363@broadcast', 'image')],
-        lidMappings: [lid('1', 'status'), lid('2', '120363'), lid('3', '628123')],
+        lidMappings: [lid('1', 'status'), lid('2', '120363'), lid('3', '628123'), lid('4', '628444', false)],
       },
     });
 

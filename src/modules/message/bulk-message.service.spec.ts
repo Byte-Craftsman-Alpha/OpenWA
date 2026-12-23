@@ -463,6 +463,22 @@ describe('sanitizeBatchError', () => {
     const result = sanitizeBatchError(refusal);
     expect(result).toEqual({ code: 'SEND_PACING_LIMITED', message: 'Daily send allowance of 20 reached' });
   });
+
+  it('keeps the rule and the wait of a pacing refusal', () => {
+    const refusal = new HttpException(
+      { message: 'paused', code: 'SEND_PACING_LIMITED', reason: 'quiet_hours', retryAfterSeconds: 3600 },
+      429,
+    );
+    expect(sanitizeBatchError(refusal)).toMatchObject({ reason: 'quiet_hours', retryAfterSeconds: 3600 });
+  });
+
+  it('adds neither to any other error, even one whose body carries them', () => {
+    const conflict = new HttpException(
+      { message: 'reloading', code: 'ENGINE_PAGE_RELOADING', reason: 'x', retryAfterSeconds: 5 },
+      409,
+    );
+    expect(sanitizeBatchError(conflict)).toEqual({ code: 'SEND_FAILED', message: expect.any(String) as string });
+  });
 });
 
 describe('BulkMessageService.processBatch', () => {
@@ -891,6 +907,17 @@ describe('BulkMessageService.processBatch', () => {
     await expect(service.createBatch('s1', dto as never)).rejects.toMatchObject({ status: 429 });
     expect(pacing.assertOutsideQuietHours).toHaveBeenCalledWith('s1');
     expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  // A retry whose first answer was lost has to learn that its batch exists: a 429 reads as "not accepted".
+  it('answers a taken batchId with its 400 inside quiet hours too', async () => {
+    repo.findOne.mockResolvedValue({ id: 'row-1' });
+    pacing.assertOutsideQuietHours.mockImplementation(() => {
+      throw new HttpException({ code: SEND_PACING_LIMITED, retryAfterSeconds: 3600 }, HttpStatus.TOO_MANY_REQUESTS);
+    });
+    const dto = { batchId: 'campaign-42', messages: [{ chatId: 'c@c.us', type: 'text', content: { text: 'hi' } }] };
+
+    await expect(service.createBatch('s1', dto as never)).rejects.toThrow("Batch ID 'campaign-42' already exists");
   });
 
   it('rejects a new batch (before persisting) when the concurrent in-flight cap is reached', async () => {
@@ -3368,6 +3395,39 @@ describe('BulkMessageService normalized message_batch_results storage', () => {
       status: BatchMessageStatus.FAILED,
       error: { code: 'SEND_FAILED', message: 'hard stop' },
     });
+  });
+
+  it('returns the rule and the wait of a stored pacing refusal, and neither for a row stored without them', async () => {
+    const batch = await batchRepo.save(
+      batchRepo.create({
+        id: '55555555-5555-4555-8555-555555555555',
+        batchId: 'norm-paced',
+        sessionId: 's1',
+        status: BatchStatus.FAILED,
+        messages: [],
+        options: { delayBetweenMessages: 0, randomizeDelay: false, stopOnError: false },
+        progress: { total: 2, sent: 0, failed: 2, pending: 0, cancelled: 0 },
+        results: [],
+        currentIndex: 2,
+      }),
+    );
+    const older = { code: SEND_PACING_LIMITED, message: 'cap' };
+    const errors = [{ ...older, reason: 'daily_cap', retryAfterSeconds: 34521 }, older];
+    await resultRepo.insert(
+      errors.map((error, itemIndex) => ({
+        batchDbId: batch.id,
+        itemIndex,
+        chatId: `${itemIndex}@c.us`,
+        status: BatchMessageStatus.FAILED,
+        messageId: null,
+        error: JSON.stringify(error),
+        sentAt: null,
+      })),
+    );
+
+    const status = await service.getBatchStatus('s1', 'norm-paced');
+
+    expect(status.results.map(result => result.error)).toEqual(errors);
   });
 
   it('upserts idempotently if a child row already exists for (batchDbId, itemIndex)', async () => {

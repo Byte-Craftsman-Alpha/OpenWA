@@ -393,10 +393,10 @@ func TestAPIErrorCodeRetryAfterAndHeader(t *testing.T) {
 	}
 
 	// Send pacing puts its wait in the body; a header must not shorten it.
-	pacing := `{"statusCode":429,"error":"Too Many Requests","message":"Daily send cap reached","code":"SEND_PACING_LIMITED","retryAfterSeconds":34521}`
+	pacing := `{"statusCode":429,"error":"Too Many Requests","message":"Daily send cap reached","code":"SEND_PACING_LIMITED","reason":"daily_cap","retryAfterSeconds":34521}`
 	for _, h := range []http.Header{nil, {"Retry-After": {"1"}}} {
 		e := fail(429, pacing, h)
-		if e.Code != "SEND_PACING_LIMITED" || e.RetryAfter != 34521*time.Second {
+		if e.Code != "SEND_PACING_LIMITED" || e.Reason != "daily_cap" || e.RetryAfter != 34521*time.Second {
 			t.Fatalf("pacing with header %v = %+v", h, e)
 		}
 	}
@@ -414,7 +414,7 @@ func TestAPIErrorCodeRetryAfterAndHeader(t *testing.T) {
 	if e := fail(502, `{"statusCode":502,"message":"x","code":"SESSION_LOGOUT_INCOMPLETE"}`, nil); e.Code != "SESSION_LOGOUT_INCOMPLETE" {
 		t.Fatalf("Code = %q", e.Code)
 	}
-	if e := fail(500, "oops", nil); e.Code != "" || e.RetryAfter != 0 {
+	if e := fail(500, "oops", nil); e.Code != "" || e.Reason != "" || e.RetryAfter != 0 {
 		t.Fatalf("plain-text error = %+v", e)
 	}
 }
@@ -1863,6 +1863,31 @@ func TestUpdateSessionConfigEmitsThreeStates(t *testing.T) {
 		if string(b) != c.want {
 			t.Fatalf("%s: got %s, want %s", c.name, b, c.want)
 		}
+	}
+}
+
+// QuietHours is a union kept raw behind a pointer: null is nil, and the struct stays comparable with ==.
+func TestSessionConfigQuietHours(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"quietHours":null}`:                 "",
+		`{}`:                                  "",
+		`{"quietHours":false}`:                `false`,
+		`{"quietHours":{"start":22,"end":7}}`: `{"start":22,"end":7}`,
+	} {
+		var cfg SessionConfig
+		if err := json.Unmarshal([]byte(body), &cfg); err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		got := ""
+		if cfg.QuietHours != nil {
+			got = string(*cfg.QuietHours)
+		}
+		if got != want {
+			t.Fatalf("%s: got %q, want %q", body, got, want)
+		}
+	}
+	if (SessionConfig{}) != (SessionConfig{}) {
+		t.Fatal("two zero configs differ")
 	}
 }
 

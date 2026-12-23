@@ -212,8 +212,11 @@ row at most. A row whose other fields were edited, with its mask untouched, keep
 its position only in a save of the same length in which no row has moved. A row counts as moved when none of the
 stored rows it can be, going by its other fields alone, sits at its position, whether its own secret is masked,
 typed over, cleared or left out. Removing a row ahead of a kept row and adding another moves the kept row, and so
-does reordering rows. In such a save, and in any save of another length, the payload cannot say which stored
-secret the edited row replaces, so it is saved without one and the secret is entered again.
+does reordering rows. Two edited rows count as moved too when together they have more fields in common with each
+other's stored row than with the one at their own position, as after a save that swaps two rows and edits both. In
+such a save, and in any save of another length, the payload cannot say which stored secret the edited row replaces,
+so it is saved without one and the secret is entered again. A client that puts a new row in the place of an old one
+leaves the secret out or sends `null`: an empty string keeps the secret stored at that position, as the mask does.
 Rows that differ only by their secret cannot be told apart. While every one of them is still in the save they keep
 their secrets in order. When one was removed or edited, a row takes the secret of the stored row at its position
 only if that row is one of them and no row has moved. A row that has the fields of a stored row never takes the
@@ -448,6 +451,8 @@ export interface PluginStorage {
 }
 ```
 
+`get` answers `null` for a key without a value. An operation the storage cannot carry out (too many open files, a lost database connection) rejects, a `get` or a `list` as much as a `set` or a `delete`, so a plugin never takes a failed read for an empty store and writes over what it could not read.
+
 Writes accept keys of at most 184 UTF-8 bytes, keeping their encoded filenames within the 255-byte filesystem limit. A longer key is rejected with a validation error before any file is written. A key that holds a lone UTF-16 surrogate (half of an emoji, left by cutting text with `slice`) is refused as an unsafe key: `set` and `delete` reject it and `get` answers `null`, because UTF-8 has no form for it and every such key at one place would name the same file.
 
 A key that is spelled like another key's encoded filename (`key-Zm9v` for `foo`) is not read as a legacy key, so it neither returns nor deletes that other key's value. `list()` returns only keys that `get` and `delete` accept.
@@ -542,12 +547,16 @@ A product send (`POST /api/sessions/:sessionId/messages/send-product`) runs `mes
 with a bulk item, a rewritten `chatId` is ignored: the product goes to the chat the request named.
 
 > **`message:sending` does not see every attempted send.** With send pacing enabled
-> (`SEND_PACING_ENABLED`), the pacing governor runs _before_ this hook, so a send it refuses never
+> (`SEND_PACING_ENABLED`) or quiet hours set, the pacing governor runs _before_ this hook, so a send it refuses never
 > fires `message:sending` — plugins are not asked to moderate, and cannot rewrite, traffic that
 > policy already forbids. Treat the hook as a complete record of sends **actually attempted against
 > WhatsApp**, not of send _requests_. A paced-out request surfaces to the caller as `429` with
-> `code: SEND_PACING_LIMITED`; a plugin veto stays `400`. Pacing is off by default, so a deployment
+> `code: SEND_PACING_LIMITED`; a plugin veto stays `400`. Both are off by default, so a deployment
 > that has not opted in sees the hook fire exactly as before.
+>
+> A plugin's own send refused this way rejects with the refusal's text only, without its `code` or wait. An
+> ingress handler that lets the error through fails its delivery, which is retried and then dead-lettered like
+> any other (docs/25 §25.7): redrive it once the session accepts sends again.
 
 > Until 0.10.5, `continue: false` on the two notification events also skipped persistence, the webhook
 > and the websocket emit. An auto-reply plugin returning it for its ordinary purpose therefore erased

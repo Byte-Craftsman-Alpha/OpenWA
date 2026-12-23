@@ -25,8 +25,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 // Pinned in step with the `helm lint` / `helm template` steps of .github/workflows/ci.yml. A version
-// skew here renders with an older helm, which fails loudly rather than passing something wrong.
-const HELM_IMAGE = 'alpine/helm:4.2.3';
+// skew here renders with an older helm, which fails loudly rather than passing something wrong. The
+// digest is theirs too: the image they pulled is then used as it is, without asking the registry again.
+const HELM_IMAGE = 'alpine/helm:4.2.3@sha256:b97ba4f9b27fe7af16ee3d37e6815783c9d4a51289b6240a9024ec471611ae9b';
 const CHARTS = fileURLToPath(new URL('../charts', import.meta.url));
 
 const render = (...setArgs) =>
@@ -1020,11 +1021,18 @@ for (const [label, args] of [
   if (!/^\s*failureThreshold:\s*1000000\s*$/m.test(bigSts)) {
     problems.push('startupProbe.failureThreshold=1000000 rendered in scientific notation');
   }
+  // `--set-string` and a quoted value both give a string, which earlier charts accepted.
+  const stringPort = byKind(render('--set-string', 'service.port=8080'), 'Service').find(d => nameOf(d) === 'ci-openwa') ?? '';
+  if (!/^\s*port:\s*8080\s*$/m.test(stringPort)) {
+    problems.push('service.port given as a string does not render as the Service port');
+  }
   for (const [label, yamlText] of [
     ['image: null', 'image: null\n'],
     ['service: null', 'service: null\n'],
     ['persistence: null', 'persistence: null\n'],
     ['service.port out of range', 'service:\n  port: 70000\n'],
+    ['service.port out of range as a string', 'service:\n  port: "70000"\n'],
+    ['service.port that is no number', 'service:\n  port: http\n'],
     ['enabled ingress with empty host', 'ingress:\n  enabled: true\n  host: ""\n'],
     ['enabled ingress with empty paths', 'ingress:\n  enabled: true\n  paths: []\n'],
   ]) {

@@ -24,6 +24,7 @@ import {
 import { startGuardedInterval } from '../../common/utils/guarded-interval';
 import { incrementSendPacingRefusals, type SendPacingRefusalReason } from '../../common/metrics/send-pacing-metrics';
 import { createLogger } from '../../common/services/logger.service';
+import { SEND_PACING_LIMITED, isPacingLimitedError } from '../../common/errors/send-pacing-limited';
 import { EngineRefusedError } from '../../common/errors/engine-refused.error';
 import { EngineNotSupportedError } from '../../common/errors/engine-not-supported.error';
 import { EngineThrottledError } from '../../common/errors/engine-throttled.error';
@@ -43,19 +44,7 @@ import {
   type RecoveryRecord,
 } from '../../common/utils/recovery-queue';
 
-/** Body code on a pacing refusal. The throttler's own 429 carries no `code`, which is what tells the two apart. */
-export const SEND_PACING_LIMITED = 'SEND_PACING_LIMITED';
-
-/**
- * True for the 429 `assertSendAllowed` throws — a policy refusal, distinguished from any other 429
- * by the `code` on its body. Callers use it to treat a paced-out send as a refusal-to-send rather
- * than a delivery failure (no `message:failed`, no breaker increment — the engine was never asked).
- */
-export function isPacingLimitedError(error: unknown): boolean {
-  if (!(error instanceof HttpException)) return false;
-  const body = error.getResponse();
-  return typeof body === 'object' && body !== null && (body as { code?: string }).code === SEND_PACING_LIMITED;
-}
+export { SEND_PACING_LIMITED, isPacingLimitedError };
 
 /**
  * Whether a failed send says anything about the ACCOUNT's standing with WhatsApp — the only thing
@@ -389,9 +378,9 @@ export class SendPacingService implements OnApplicationBootstrap, OnModuleDestro
     @Optional()
     private readonly lidMappingStore?: LidMappingStoreService,
     // @Optional for the same reason. It holds the recovery queue; without one, a chat spelling the database refuses is
-    // stored by the next send that shows it.
+    // stored by the next send that shows it. It also knows the messages still in their hooks, which have no row yet.
     @Optional()
-    messageProjector?: MessageProjector,
+    private readonly messageProjector?: MessageProjector,
   ) {
     // Registered as the service is built, before the queue's first pass: what the last process kept comes back first.
     this.recovery = messageProjector?.recoveryQueue?.();
@@ -637,6 +626,8 @@ export class SendPacingService implements OnApplicationBootstrap, OnModuleDestro
    * ban-associated action this product can perform. So it draws on the same cold budget a first
    * message does — a batch of twenty strangers costs twenty, not one.
    *
+   * Quiet hours hold it too, whether or not the caps are on: an invitation reaches a phone at night as a message does.
+   *
    * It does NOT consume the overall daily message allowance: no message is sent, and spending a
    * send budget on something that sends nothing would misreport both.
    *
@@ -651,6 +642,7 @@ export class SendPacingService implements OnApplicationBootstrap, OnModuleDestro
    */
   async assertReachoutAllowed(sessionId: string, contactIds: string[]): Promise<GroupReachoutReservation> {
     const config = resolveSendPacingConfig(this.configService);
+    this.assertOutsideQuietHours(sessionId, config);
     if (!config.enabled) return NO_RESERVATION;
 
     this.assertBreakerClosed(sessionId, config);
@@ -1004,9 +996,10 @@ export class SendPacingService implements OnApplicationBootstrap, OnModuleDestro
     // and this is an existing relationship rather than a reachout. Probed under both user-id dialects
     // (see dialectVariants) and every spelling of the number (see spellingsOf). The send being checked
     // has not persisted its own row yet — the gate runs before saveOutgoingMessage — so this cannot see it.
+    // Nor has a message whose hooks are answering it: it is asked for first, as it leaves there with its row written.
     const spellings = this.spellingsOf(notes, chatId);
     const variants = [...new Set(spellings.flatMap(dialectVariants))];
-    if (await this.hasRows(sessionId, variants)) return null;
+    if (this.isArriving(sessionId, variants) || (await this.hasRows(sessionId, variants))) return null;
 
     // Only on a miss: the same contact under the forms the lid table pairs with this one, as the message
     // list reads it. History stored under its lid makes a send addressed by phone a reply, and the reverse.
@@ -1017,7 +1010,11 @@ export class SendPacingService implements OnApplicationBootstrap, OnModuleDestro
     const formNotes = await this.readSpellings(sessionId, forms);
     const every = forms.flatMap(id => this.spellingsOf(formNotes, id)).flatMap(dialectVariants);
     const twins = [...new Set(every)].filter(id => !variants.includes(id));
-    if (twins.length > 0 && (await this.messageRepository.exists({ where: { sessionId, chatId: In(twins) } }))) {
+    if (
+      twins.length > 0 &&
+      (this.isArriving(sessionId, twins) ||
+        (await this.messageRepository.exists({ where: { sessionId, chatId: In(twins) } })))
+    ) {
       return null;
     }
 
@@ -1025,6 +1022,11 @@ export class SendPacingService implements OnApplicationBootstrap, OnModuleDestro
       allowance: this.allowanceForAge(config.coldSchedule, ageDays),
       coldToday: await this.countColdReachoutsToday(sessionId, dayStart),
     };
+  }
+
+  /** Whether a message of one of these chats, in either direction, is still in its hooks: its row follows. */
+  private isArriving(sessionId: string, chatIds: string[]): boolean {
+    return this.messageProjector?.hasMessageInFlight?.(sessionId, chatIds) ?? false;
   }
 
   /** Whether a row of this session sits under one of these ids, in either direction. */
@@ -1076,6 +1078,9 @@ export class SendPacingService implements OnApplicationBootstrap, OnModuleDestro
    * Distinct chats this session started today: it sent to them today, nothing in the chat predates
    * today, and nobody wrote to it first — a chat whose counterpart messaged earlier the same day is
    * an answered conversation, not a reachout (the "cold" rule above), however new the chat is.
+   * "First" goes by the rows, and by WhatsApp's own time where the rows say otherwise: a plugin's answer
+   * is stored before the message it answers, whose row waits for its hooks. That time is in whole seconds,
+   * so an equal one counts as theirs.
    * Expressed as NOT EXISTS probes so the outer query stays on the `(sessionId, createdAt)` index
    * and each probe seeks `(sessionId, chatId, createdAt)`; the probes use the chat's two user dialects
    * and today's first outgoing row of those. Another form of the same contact (its lid, or its phone)
@@ -1092,6 +1097,7 @@ export class SendPacingService implements OnApplicationBootstrap, OnModuleDestro
       .createQueryBuilder('m')
       .select(canonicalExpr, 'chatId')
       .addSelect('MIN(m."createdAt")', 'firstOut')
+      .addSelect('MIN(m."timestamp")', 'firstSent')
       .where('m.sessionId = :sessionId', { sessionId })
       .andWhere('m.direction = :direction', { direction: MessageDirection.OUTGOING })
       .andWhere('m.createdAt >= :dayStart', { dayStart: dayStartParam })
@@ -1107,7 +1113,7 @@ export class SendPacingService implements OnApplicationBootstrap, OnModuleDestro
         `NOT EXISTS (SELECT 1 FROM ${messagesTable} p WHERE p."sessionId" = :sessionId AND p."chatId" IN (${pair}) AND p."createdAt" < :dayStart)`,
       )
       .andWhere(
-        `NOT EXISTS (SELECT 1 FROM ${messagesTable} i WHERE i."sessionId" = :sessionId AND i."chatId" IN (${pair}) AND i."direction" = :incoming AND i."createdAt" < t."firstOut")`,
+        `NOT EXISTS (SELECT 1 FROM ${messagesTable} i WHERE i."sessionId" = :sessionId AND i."chatId" IN (${pair}) AND i."direction" = :incoming AND (i."createdAt" < t."firstOut" OR i."timestamp" <= t."firstSent"))`,
         { incoming: MessageDirection.INCOMING },
       )
       .getRawMany<{ chatId: string }>()
@@ -1210,15 +1216,18 @@ export class SendPacingService implements OnApplicationBootstrap, OnModuleDestro
     const own = dialectVariants(chatId);
     const dayStartParam = this.toBoundaryParam(dayStart);
     const messagesTable = qualifyPgTable(this.messageRepository.manager?.connection?.options, 'messages', true);
+    const first = (column: string): string =>
+      `(SELECT MIN(o."${column}") FROM ${messagesTable} o WHERE o."sessionId" = :sessionId AND o."chatId" IN (:...own) AND o."direction" = :direction AND o."createdAt" >= :dayStart)`;
     return this.messageRepository
       .createQueryBuilder('t')
       .where('t.sessionId = :sessionId', { sessionId })
       .andWhere('t.chatId IN (:...twins)', { twins })
       .andWhere('t.direction = :incoming', { incoming: MessageDirection.INCOMING })
-      .andWhere(
-        `t."createdAt" < (SELECT MIN(o."createdAt") FROM ${messagesTable} o WHERE o."sessionId" = :sessionId AND o."chatId" IN (:...own) AND o."direction" = :direction AND o."createdAt" >= :dayStart)`,
-        { dayStart: dayStartParam, direction: MessageDirection.OUTGOING, own },
-      )
+      .andWhere(`(t."createdAt" < ${first('createdAt')} OR t."timestamp" <= ${first('timestamp')})`, {
+        dayStart: dayStartParam,
+        direction: MessageDirection.OUTGOING,
+        own,
+      })
       .getExists();
   }
 
@@ -1529,6 +1538,9 @@ export class SendPacingService implements OnApplicationBootstrap, OnModuleDestro
         error: 'Too Many Requests',
         message: detail.reason,
         code: SEND_PACING_LIMITED,
+        // Which rule refused, under the same name as the metric's label: a closed quiet-hours window and a
+        // spent daily cap ask different things of a caller, and `message` is prose that may change.
+        reason,
         retryAfterSeconds,
       },
       HttpStatus.TOO_MANY_REQUESTS,

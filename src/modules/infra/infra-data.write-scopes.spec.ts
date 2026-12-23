@@ -12,6 +12,7 @@ import { Template } from '../template/entities/template.entity';
 import { BaileysStoredMessage } from '../../engine/adapters/baileys-stored-message.entity';
 import { LidMapping } from '../../engine/identity/lid-mapping.entity';
 import { ChatState } from '../../engine/adapters/baileys-chat-state.entity';
+import { ChatStateStoreService } from '../../engine/adapters/baileys-chat-state-store.service';
 import { PluginInstance } from '../integration/entities/plugin-instance.entity';
 import { ConversationMapping } from '../integration/entities/conversation-mapping.entity';
 import { IngressEvent } from '../integration/entities/ingress-event.entity';
@@ -507,7 +508,11 @@ describe('import-data and the writes of the sessions it removes', () => {
         claimableWhere: () => [{}],
         suspendLossDetection: () => () => undefined,
       };
-      const runImport = (options: ImportOptions, tables: Partial<MigrationTables> = onlyS2) =>
+      const runImport = (
+        options: ImportOptions,
+        tables: Partial<MigrationTables> = onlyS2,
+        chatStates?: ChatStateStoreService,
+      ) =>
         new InfraDataService(
           cfg as never,
           ds,
@@ -515,6 +520,7 @@ describe('import-data and the writes of the sessions it removes', () => {
           runtimeSessionService as never,
           undefined,
           ownership as never,
+          chatStates,
         ).importData({ tables, ...options });
       return {
         calls,
@@ -650,6 +656,60 @@ describe('import-data and the writes of the sessions it removes', () => {
       expect(res.orphanedEngines).toEqual(['s3']);
       expect(res.stoppedOrphanEngines).toEqual(['s3']);
       expect(h.calls).toEqual(['stop:s3', 'forget:s1:engineRegistered=false', 'forget:s3:engineRegistered=false']);
+    });
+
+    it('removes a message a session created during the restore was still storing, its webhook row included', async () => {
+      engines.delete('s1');
+      const h = setupHarness();
+      const store = deferred();
+      let storing: Promise<unknown> | undefined;
+      onRunner(runner => {
+        const query = runner.query.bind(runner);
+        runner.query = (async (...args: Parameters<typeof query>) => {
+          const rows: unknown = await query(...args);
+          if (!storing && /^SELECT id FROM sessions/.test(args[0])) {
+            await ds.getRepository(Session).insert({ id: 's3', name: 'session-s3', status: SessionStatus.READY });
+            storing = captureSessionWrites(ds, 's3').write(async () => {
+              await store.promise;
+              await ds
+                .getRepository(Message)
+                .insert({ sessionId: 's3', chatId: '1@c.us', from: 'me', to: '1@c.us', body: 'late' });
+              await ds.getRepository(WebhookOutboxEvent).insert({
+                sessionId: 's3',
+                webhookId: 'w3',
+                event: 'message.received',
+                idempotencyKey: 'late',
+                deliveryId: 'late',
+              });
+            });
+          }
+          if (/DELETE FROM sessions/.test(args[0])) setTimeout(store.resolve, 50);
+          return rows;
+        }) as typeof runner.query;
+      });
+
+      const res = await h.runImport({});
+      await storing;
+
+      expect(res.imported).toBe(true);
+      expect(await ds.getRepository(Session).findOneBy({ id: 's3' })).toBeNull();
+      expect(await ds.getRepository(Message).countBy({ sessionId: 's3' })).toBe(0);
+      expect(await ds.getRepository(WebhookOutboxEvent).countBy({ sessionId: 's3' })).toBe(0);
+    });
+
+    it('removes a chat state a removed session was still writing when the restore replaced the table', async () => {
+      const store = new ChatStateStoreService(ds.getRepository(ChatState));
+      const h = setupHarness();
+      h.runtimeSessionService.forgetSession.mockImplementation(id => {
+        // Its row is gone, and a write its engine had queued reaches the table now.
+        void store.remember(id, '1@c.us', { pinned: true }).catch(() => undefined);
+      });
+
+      const res = await h.runImport({ stopOrphans: true }, onlyS2, store);
+
+      expect(h.runtimeSessionService.forgetSession).toHaveBeenCalledWith('s1');
+      expect(res.imported).toBe(true);
+      expect(await ds.getRepository(ChatState).countBy({ sessionId: 's1' })).toBe(0);
     });
 
     it('leaves a session created and started after commit alone so its claim stays owned', async () => {

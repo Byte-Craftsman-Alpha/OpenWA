@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { createLogger } from '../../common/services/logger.service';
+import { isPacingLimitedError } from '../../common/errors/send-pacing-limited';
 import { EngineRegistry } from '../../engine/engine-registry.service';
 import { LidMappingStoreService } from '../../engine/identity/lid-mapping-store.service';
 import { chatKind, parseWaId, toNeutralJid } from '../../engine/identity/wa-id';
@@ -273,6 +274,8 @@ export class AutomationRulesService {
   async evaluateInbound(sessionId: string, message: Record<string, unknown>): Promise<void> {
     if (message.fromMe === true) return;
     if (message.type === 'revoked') return;
+    // The copy of a photo or video repeats its caption, and the photo was answered already.
+    if (message.hdCopyOf) return;
     const chatId = typeof message.chatId === 'string' ? message.chatId : null;
     if (!chatId) return;
     // Freshness gate (see MAX_MESSAGE_AGE_SECONDS). A missing timestamp counts as fresh — losing
@@ -286,6 +289,7 @@ export class AutomationRulesService {
     active.add(token);
 
     let rule: AutomationRule | undefined;
+    let cooldownChatId = chatId;
     try {
       let rules: AutomationRule[];
       try {
@@ -356,7 +360,7 @@ export class AutomationRulesService {
         }
       });
       if (!rule) return;
-      const cooldownChatId = rule.cooldownSeconds ? await this.canonicalCooldownChatId(chatId, resolveLid) : chatId;
+      if (rule.cooldownSeconds) cooldownChatId = await this.canonicalCooldownChatId(chatId, resolveLid);
       if (token.invalidated) return;
       if (this.inCooldown(sessionId, rule, cooldownChatId)) return;
       if (await this.isChatHandedOver(sessionId, chatId)) return;
@@ -380,6 +384,8 @@ export class AutomationRulesService {
       await messagePort.sendText(sessionId, { chatId, text: rule.replyText });
       this.logger.debug('Automation rule replied', { sessionId, ruleId: rule.id, chatId });
     } catch (error) {
+      // Pacing refuses before anything is sent, so the rule has not replied and its cooldown has not begun.
+      if (isPacingLimitedError(error)) this.leaveCooldown(sessionId, rule, cooldownChatId);
       // The send path already persisted/audited its own failure; here it only must not propagate.
       this.logger.warn('Automation rule reply failed', {
         sessionId,
@@ -518,6 +524,12 @@ export class AutomationRulesService {
     if (!rule.cooldownSeconds) return false;
     const firedAt = this.cooldowns.get(`${sessionId}:${rule.id}:${chatId}`);
     return firedAt !== undefined && firedAt + rule.cooldownSeconds * 1000 > Date.now();
+  }
+
+  private leaveCooldown(sessionId: string, rule: AutomationRule, chatId: string): void {
+    const key = `${sessionId}:${rule.id}:${chatId}`;
+    this.cooldowns.delete(key);
+    this.cooldownMeta.delete(key);
   }
 
   private enterCooldown(sessionId: string, rule: AutomationRule, chatId: string): void {

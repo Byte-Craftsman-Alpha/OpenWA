@@ -47,7 +47,9 @@ public final class OpenApiSchemas {
 
     public record BatchMessageErrorDto(
         String code,
-        String message
+        String message,
+        String reason,
+        Long retryAfterSeconds
     ) {}
 
     public record BatchMessageResultDto(
@@ -215,6 +217,7 @@ public final class OpenApiSchemas {
         String backgroundColor,
         Double font,
         ChatHistoryMediaDto media,
+        String hdCopyOf,
         ChatHistoryQuotedMessageDto quotedMessage,
         ChatHistoryPollDto poll,
         ChatHistoryLocationDto location,

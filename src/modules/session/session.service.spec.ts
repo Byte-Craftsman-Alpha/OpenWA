@@ -266,6 +266,7 @@ describe('SessionService', () => {
             return Promise.resolve(entity);
           }),
           delete: jest.fn().mockResolvedValue({ affected: 0 }),
+          update: jest.fn().mockResolvedValue({ affected: 0 }),
         };
         return cb(manager);
       }),
@@ -1537,7 +1538,7 @@ describe('SessionService', () => {
       const managerDelete = jest.fn().mockResolvedValue({ affected: 0 });
       const managerRemove = jest.fn().mockResolvedValue(undefined);
       (dataSource.transaction as jest.Mock).mockImplementationOnce(async (cb: (m: unknown) => Promise<unknown>) =>
-        cb({ save: jest.fn(), remove: managerRemove, delete: managerDelete }),
+        cb({ save: jest.fn(), remove: managerRemove, delete: managerDelete, update: jest.fn() }),
       );
 
       await service.delete('sess-uuid-1');
@@ -3495,6 +3496,98 @@ describe('SessionService', () => {
 
       expect(intern().engines.has('sess-uuid-1')).toBe(false);
       expect(mockEngine.forceDestroy).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['an engine error', 'the last reconnect attempt spent'])(
+      'stores a message the engine handed over before evicting it after %s, and a start waits for that',
+      async cause => {
+        const i = lifecycle as unknown as I & {
+          messages: { turns: { trackCommit: (id: string, commit: Promise<unknown>) => void } };
+          reconnectStates: Map<string, unknown>;
+          scheduleReconnect: (id: string, session: Session) => void;
+          wiringHost: { keepsRetired: (id: string, engine: unknown) => boolean };
+        };
+        (repository.update as jest.Mock).mockResolvedValue({ affected: 1 });
+        (repository.findOne as jest.Mock).mockResolvedValue(createMockSession());
+        await i.initializeEngine('sess-uuid-1', createMockSession());
+        const callbacks = (mockEngine.initialize.mock.calls[0] as [EngineEventCallbacks])[0];
+        let stored!: () => void;
+        i.messages.turns.trackCommit('sess-uuid-1', new Promise<void>(resolve => (stored = resolve)));
+
+        if (cause === 'an engine error') {
+          callbacks.onError?.('Connection replaced by another client');
+        } else {
+          i.reconnectStates.set('sess-uuid-1', { attempts: 2, timer: null, maxAttempts: 2, baseDelay: 5000 });
+          i.scheduleReconnect('sess-uuid-1', createMockSession());
+        }
+        // What the failed engine reports from here on changes nothing: a disconnect must not reconnect it.
+        callbacks.onDisconnected?.('late');
+        const start = service.start('sess-uuid-1');
+        await flush();
+
+        expect(i.engines.get('sess-uuid-1')).toBe(mockEngine);
+        expect(mockEngine.forceDestroy).not.toHaveBeenCalled();
+        expect(i.reconnectStates.has('sess-uuid-1')).toBe(false);
+        expect(mockEngine.initialize).toHaveBeenCalledTimes(1);
+        // A store write the database refuses meanwhile is still kept for the session.
+        expect(i.wiringHost.keepsRetired('sess-uuid-1', mockEngine)).toBe(true);
+
+        stored();
+        await start;
+        expect(mockEngine.forceDestroy).toHaveBeenCalledTimes(1);
+        expect(mockEngine.initialize).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    describe('while a message the failed engine handed over is still being stored', () => {
+      let stored: () => void;
+      const handOver = () =>
+        (
+          lifecycle as unknown as {
+            messages: { turns: { trackCommit: (id: string, commit: Promise<unknown>) => void } };
+          }
+        ).messages.turns.trackCommit('sess-uuid-1', new Promise<void>(resolve => (stored = resolve)));
+      const statuses = () =>
+        (repository.update as jest.Mock).mock.calls.flatMap(([, change]: [unknown, { status?: SessionStatus }]) =>
+          change.status ? [change.status] : [],
+        );
+
+      it('a disconnect already being handled does not overwrite FAILED', async () => {
+        (repository.update as jest.Mock).mockResolvedValue({ affected: 1 });
+        (repository.findOne as jest.Mock).mockResolvedValue(createMockSession());
+        await intern().initializeEngine('sess-uuid-1', createMockSession());
+        const callbacks = (mockEngine.initialize.mock.calls[0] as [EngineEventCallbacks])[0];
+        handOver();
+
+        callbacks.onDisconnected?.('NAVIGATION');
+        callbacks.onError?.('auth timeout');
+        await flush();
+        await flush();
+        stored();
+        await flush();
+
+        expect(statuses().at(-1)).toBe(SessionStatus.FAILED);
+        expect(intern().engines.has('sess-uuid-1')).toBe(false);
+      });
+
+      it('a start that rejects after it keeps the reason the engine gave', async () => {
+        (repository.update as jest.Mock).mockResolvedValue({ affected: 1 });
+        (repository.findOne as jest.Mock).mockResolvedValue(createMockSession());
+        handOver();
+        mockEngine.initialize.mockImplementationOnce((callbacks: EngineEventCallbacks) => {
+          callbacks.onError?.('Chromium could not start. Raise the memory limit.');
+          return Promise.reject(new Error('Chromium could not start.'));
+        });
+
+        await expect(service.start('sess-uuid-1')).rejects.toThrow('Chromium could not start.');
+
+        const errors = (service as unknown as { sessionErrors: Map<string, string> }).sessionErrors;
+        expect(errors.get('sess-uuid-1')).toBe('Chromium could not start. Raise the memory limit.');
+        stored();
+        await flush();
+        expect(intern().engines.has('sess-uuid-1')).toBe(false);
+        expect(mockEngine.forceDestroy).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('executeReconnect evicts and force-destroys the half-initialized engine when re-init fails (no orphan on reconnect-exhaustion)', async () => {
@@ -6924,6 +7017,7 @@ describe('SessionService', () => {
           save: jest.fn(),
           remove: jest.fn().mockRejectedValue(new Error('db write failed')),
           delete: jest.fn().mockResolvedValue({ affected: 0 }),
+          update: jest.fn().mockResolvedValue({ affected: 0 }),
         });
       });
       (repository.findOne as jest.Mock).mockResolvedValue(createMockSession());
@@ -6942,6 +7036,7 @@ describe('SessionService', () => {
           save: jest.fn(),
           remove: jest.fn().mockResolvedValue(undefined),
           delete: jest.fn().mockResolvedValue({ affected: 0 }),
+          update: jest.fn().mockResolvedValue({ affected: 0 }),
         });
       });
       (repository.findOne as jest.Mock).mockResolvedValue(createMockSession());
@@ -11696,7 +11791,7 @@ describe('SessionService', () => {
       await routedService.onModuleInit();
 
       expect(warn).toHaveBeenCalledWith(
-        expect.stringMatching(/SESSION_PROXY_SECRET.*paired-node.*caller credentials/i),
+        expect.stringMatching(/SESSION_PROXY_SECRET.*node that runs or paired a session.*caller credentials/i),
         expect.objectContaining({ action: 'session_proxy_secret_missing', nodeId: 'node-a' }),
       );
     });
@@ -13251,6 +13346,7 @@ describe('SessionService', () => {
             save: jest.fn().mockImplementation((entity: unknown) => Promise.resolve(entity)),
             remove: jest.fn().mockResolvedValue(undefined),
             delete: jest.fn().mockResolvedValue({ affected: 0 }),
+            update: jest.fn().mockResolvedValue({ affected: 0 }),
           };
           const res = await cb(manager);
           settleOrder.push(mark);

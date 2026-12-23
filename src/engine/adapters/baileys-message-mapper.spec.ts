@@ -79,6 +79,7 @@ describe('mapBaileysMessageType (baileys content-type -> neutral MessageType)', 
     ['pollCreationMessageV3', false, 'poll'],
     ['pollCreationMessageV4', false, 'poll'],
     ['pollCreationMessageV5', false, 'poll'],
+    ['pollCreationMessageV6', false, 'poll'],
     // A vote changes a poll and carries nothing of its own; it is never a poll itself.
     ['pollUpdateMessage', false, 'unknown'],
     // Regression trap: calls arrive via the `call` socket event, never as a message content type,
@@ -418,7 +419,7 @@ describe('Click-to-WhatsApp ad attribution (adReferral)', () => {
     ['a ctwaClid', { externalAdReply: { ctwaClid: 'ExampleClickId' } }, { ctwaClid: 'ExampleClickId' }],
     ['a conversionSource', { conversionSource: 'FB_Ads' }, { conversionSource: 'FB_Ads' }],
   ])('treats %s alone as an ad signal, and keeps only the members WhatsApp sent', (_, contextInfo, referral) => {
-    expect(extractBaileysAdReferral(contextInfo as proto.IContextInfo)).toEqual(referral);
+    expect(extractBaileysAdReferral(contextInfo)).toEqual(referral);
   });
 
   it('reads no attribution off a rich link preview, which uses externalAdReply too', () => {
@@ -1415,6 +1416,7 @@ describe('native poll choice metadata', () => {
     ['pollCreationMessageV2', poll => ({ pollCreationMessageV2: poll })],
     ['pollCreationMessageV3', poll => ({ pollCreationMessageV3: poll })],
     ['pollCreationMessageV5', poll => ({ pollCreationMessageV5: poll })],
+    ['pollCreationMessageV6', poll => ({ pollCreationMessageV6: poll })],
     ...(
       ['pollCreationMessage', 'pollCreationMessageV2', 'pollCreationMessageV3', 'pollCreationMessageV5'] as const
     ).map((inner): [string, (poll: PollNode) => Record<string, unknown>] => [
@@ -1484,7 +1486,7 @@ describe('native poll choice metadata', () => {
         options,
         allowMultipleAnswers: false,
       });
-      expect(extractBaileysBody(content(question, options) as BaileysBodyContent)).toBe(question);
+      expect(extractBaileysBody(content(question, options))).toBe(question);
     });
 
     // The numbers are written out here, not read from the constants, so moving either by one shows up.
@@ -1496,7 +1498,7 @@ describe('native poll choice metadata', () => {
         options,
         allowMultipleAnswers: false,
       });
-      expect(extractBaileysBody(content(text(99), options) as BaileysBodyContent)).toBe(text(99));
+      expect(extractBaileysBody(content(text(99), options))).toBe(text(99));
     });
 
     it('cuts a poll at its 33rd option and at the 1025th character of a text', () => {
@@ -1505,7 +1507,7 @@ describe('native poll choice metadata', () => {
       const poll = extractBaileysPoll(content(text(99), options))!;
       expect(poll.options).toEqual(options.slice(0, 32).map(option => option.slice(0, 1024)));
       expect(poll.name).toBe(text(99).slice(0, 1024));
-      expect(extractBaileysBody(content(text(99), options) as BaileysBodyContent)).toBe(text(99).slice(0, 1024));
+      expect(extractBaileysBody(content(text(99), options))).toBe(text(99).slice(0, 1024));
     });
 
     it('truncates an oversized poll, in the poll and in the body, and keeps it a poll', () => {
@@ -1516,7 +1518,7 @@ describe('native poll choice metadata', () => {
       expect(poll.options.every(option => option.length === POLL_TEXT_MAX_LENGTH)).toBe(true);
       expect(poll.options[1].startsWith('1xxx')).toBe(true);
       expect(poll.name).toHaveLength(POLL_TEXT_MAX_LENGTH);
-      expect(extractBaileysBody(content(long, optionNames) as BaileysBodyContent)).toHaveLength(POLL_TEXT_MAX_LENGTH);
+      expect(extractBaileysBody(content(long, optionNames))).toHaveLength(POLL_TEXT_MAX_LENGTH);
     });
   });
 });
@@ -1611,7 +1613,7 @@ describe('what is no message of its own', () => {
       ['a distribution with a message with no type, which nothing names', { [FAST_RATCHET]: {}, call: {} }, undefined],
       ['no content', undefined, undefined],
     ])('names %s', (_what, content, expected) => {
-      expect(contentTypeOf(content as proto.IMessage | undefined, libraryContentType)).toBe(expected);
+      expect(contentTypeOf(content, libraryContentType)).toBe(expected);
     });
 
     it('asks the library once unless it answered with a noise key', () => {
@@ -1692,17 +1694,26 @@ describe('what is no message of its own', () => {
       ['an encrypted comment', { encCommentMessage: {} }],
       ['a fast-ratchet distribution alone', { [FAST_RATCHET]: {} }],
       ['a pin that merged after a fast-ratchet distribution', { [FAST_RATCHET]: {}, pinInChatMessage: {} }],
+      ['a note about a status someone shared on', { statusNotificationMessage: {} }],
+      ['an option added to a poll', { pollAddOptionMessage: {} }],
+      ['the ring of a group call', { call: {} }],
+      ["a share of a group's root key", { groupRootKeyShare: {} }],
+      ["a chat's root secret", { rootSecretDistributeMessage: {}, messageContextInfo: {} }],
+      ["a notice of a chat's sharing setting", { limitSharingMessage: {} }],
+      ["a notice of a chat's advanced privacy", { acp2SettingMessage: {} }],
+      ["a request for a bot's greeting", { protocolMessage: { type: 18 } }],
     ])('holds for %s', (_what, content) => {
-      expect(isNonContent(content as proto.IMessage, libraryContentType)).toBe(true);
+      expect(isNonContent(content, libraryContentType)).toBe(true);
     });
 
     it.each<[string, Record<string, unknown>]>([
       ['a text', { conversation: 'hi' }],
       ['a text that merged after a fast-ratchet distribution', { [FAST_RATCHET]: {}, conversation: 'hi' }],
-      ['a message with no type that is not noise', { [FAST_RATCHET]: {}, call: {} }],
+      ['a message with no type that is not noise', { [FAST_RATCHET]: {}, chat: {} }],
       ['a message context info alone, which reaches consumers as unknown', { messageContextInfo: {} }],
+      ['a delete, which the live path applies', { protocolMessage: { type: 0 } }],
     ])('does not hold for %s', (_what, content) => {
-      expect(isNonContent(content as proto.IMessage, libraryContentType)).toBe(false);
+      expect(isNonContent(content, libraryContentType)).toBe(false);
     });
   });
 
@@ -2091,7 +2102,19 @@ describe('what is no message of its own', () => {
 describe('the associations a Baileys message names', () => {
   // proto.MessageAssociation.AssociationType, by value: the library is mocked under jest (see the first test).
   // Since Baileys 7.1, the generated protobuf bindings live in `protococktail` (WAProto/index.d.ts re-exports it).
-  const AssociationType = { UNKNOWN: 0, MEDIA_ALBUM: 1, HD_VIDEO_DUAL_UPLOAD: 5, HD_IMAGE_DUAL_UPLOAD: 10 };
+  const AssociationType = {
+    UNKNOWN: 0,
+    MEDIA_ALBUM: 1,
+    HD_VIDEO_DUAL_UPLOAD: 5,
+    HD_IMAGE_DUAL_UPLOAD: 10,
+    MOTION_PHOTO: 12,
+    HEVC_VIDEO_DUAL_UPLOAD: 19,
+    AV1_VIDEO_DUAL_UPLOAD: 21,
+    STREAMED_HD_VIDEO_DUAL_UPLOAD: 22,
+    ORIGINAL_VIDEO_DUAL_UPLOAD: 23,
+    ORIGINAL_IMAGE_DUAL_UPLOAD: 24,
+    STREAMED_HEVC_VIDEO_DUAL_UPLOAD: 25,
+  };
   const association = (associationType: number, id = 'PARENT') => ({
     messageContextInfo: { messageAssociation: { associationType, parentMessageKey: { id } } },
   });
@@ -2121,7 +2144,7 @@ describe('the associations a Baileys message names', () => {
     )?.[0];
 
     for (const [name, value] of Object.entries(AssociationType)) {
-      expect(types).toMatch(new RegExp(String.raw`\b${name} = ${value},`));
+      expect(types).toMatch(new RegExp(String.raw`\b${name} = ${value}\b`));
     }
   });
 
@@ -2131,9 +2154,16 @@ describe('the associations a Baileys message names', () => {
   });
 
   it.each([
-    ['a photo', AssociationType.HD_IMAGE_DUAL_UPLOAD],
-    ['a video', AssociationType.HD_VIDEO_DUAL_UPLOAD],
-  ])('names the message the HD copy of %s copies, in or out of an envelope', (_label, type) => {
+    ['an HD photo', AssociationType.HD_IMAGE_DUAL_UPLOAD],
+    ['an HD video', AssociationType.HD_VIDEO_DUAL_UPLOAD],
+    ['an HEVC video', AssociationType.HEVC_VIDEO_DUAL_UPLOAD],
+    ['an AV1 video', AssociationType.AV1_VIDEO_DUAL_UPLOAD],
+    ['a streamed HD video', AssociationType.STREAMED_HD_VIDEO_DUAL_UPLOAD],
+    ['a video in its original quality', AssociationType.ORIGINAL_VIDEO_DUAL_UPLOAD],
+    ['a photo in its original quality', AssociationType.ORIGINAL_IMAGE_DUAL_UPLOAD],
+    ['a streamed HEVC video', AssociationType.STREAMED_HEVC_VIDEO_DUAL_UPLOAD],
+    ['an AVIF photo', 26],
+  ])('names the message that %s copies, in or out of an envelope', (_label, type) => {
     expect(extractBaileysHdCopy(read(hdCopy(type)))).toBe('STANDARD');
     expect(extractBaileysHdCopy(read(disappearing(hdCopy(type))))).toBe('STANDARD');
   });
@@ -2147,6 +2177,7 @@ describe('the associations a Baileys message names', () => {
   it('ignores every other association, one that names no parent, and a message with none', () => {
     for (const message of [
       { imageMessage: {}, ...association(AssociationType.UNKNOWN) },
+      { videoMessage: {}, ...association(AssociationType.MOTION_PHOTO) },
       { imageMessage: {}, ...association(AssociationType.MEDIA_ALBUM, '') },
       hdCopy(AssociationType.HD_IMAGE_DUAL_UPLOAD, ''),
       { conversation: 'hi' },
@@ -2171,18 +2202,18 @@ describe('normalizeBaileysContent', () => {
     return cur;
   };
 
-  it('unwraps audioStickerMessage directly and when nested with ephemeralMessage', () => {
+  it('unwraps lottieStickerMessage directly and when nested with ephemeralMessage', () => {
     const inner = { stickerMessage: { mimetype: 'image/webp' } } as proto.IMessage;
-    expect(normalizeBaileysContent({ audioStickerMessage: { message: inner } }, fakeBaileysNormalize)).toEqual(inner);
+    expect(normalizeBaileysContent({ lottieStickerMessage: { message: inner } }, fakeBaileysNormalize)).toEqual(inner);
     expect(
       normalizeBaileysContent(
-        { ephemeralMessage: { message: { audioStickerMessage: { message: inner } } } },
+        { ephemeralMessage: { message: { lottieStickerMessage: { message: inner } } } },
         fakeBaileysNormalize,
       ),
     ).toEqual(inner);
     expect(
       normalizeBaileysContent(
-        { audioStickerMessage: { message: { ephemeralMessage: { message: inner } } } },
+        { lottieStickerMessage: { message: { ephemeralMessage: { message: inner } } } },
         fakeBaileysNormalize,
       ),
     ).toEqual(inner);
@@ -2191,11 +2222,11 @@ describe('normalizeBaileysContent', () => {
   it('returns undefined for nullish input and leaves empty wrappers or self-cycles bounded', () => {
     expect(normalizeBaileysContent(undefined, fakeBaileysNormalize)).toBeUndefined();
     expect(normalizeBaileysContent(null, fakeBaileysNormalize)).toBeUndefined();
-    const empty = { audioStickerMessage: {} } as proto.IMessage;
+    const empty = { lottieStickerMessage: {} } as proto.IMessage;
     expect(normalizeBaileysContent(empty, fakeBaileysNormalize)).toEqual(empty);
 
     const looped: proto.IMessage = {};
-    looped.audioStickerMessage = { message: looped };
+    looped.lottieStickerMessage = { message: looped };
     expect(normalizeBaileysContent(looped, fakeBaileysNormalize)).toBe(looped);
   });
 });

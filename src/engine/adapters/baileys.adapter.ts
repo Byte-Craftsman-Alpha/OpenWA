@@ -261,7 +261,13 @@ export class BaileysAdapter implements IWhatsAppEngine {
       keepUnreadInbound: (msg, targetId, teardown) => {
         const lib = this.lifecycle.loadedLib;
         const callback = this.callbacks.onInboundUnreadable;
-        if (!lib || !callback || !msg.key.id) return;
+        if (!lib || !callback || !msg.key.id) {
+          this.logger.warn('Dropping a message that could not be read and cannot be kept to be read again', {
+            ...(msg.key.id ? { messageId: msg.key.id } : {}),
+            action: 'inbound_unreadable_dropped',
+          });
+          return;
+        }
         const account = userPart(this.lifecycle.getPhoneNumber() ?? '') || undefined;
         callback({
           messageId: msg.key.id,
@@ -297,6 +303,7 @@ export class BaileysAdapter implements IWhatsAppEngine {
       contactCount: () => this.sessionStore.listContacts().length,
       findContact: contactId => this.sessionStore.findContact(contactId),
       resolvePhone: contactId => this.sessionStore.resolvePhone(contactId),
+      resolveConfirmedPhone: jid => this.sessionStore.resolveConfirmedPhone(jid),
       findPersistedLidPhone: lid => this.config.lidMappingStore?.findPhoneForLid?.(lid) ?? Promise.resolve(null),
       listChats: () => this.sessionStore.listChats(),
       lastMessage: chatId => this.sessionStore.lastMessage(chatId),
