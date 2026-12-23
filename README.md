@@ -94,6 +94,7 @@ flowchart LR
 | Send image / video / audio / PDF | `POST /api/sessions/:id/messages/send-{image,video,audio,document}` | [Guide →](https://byte-craftsman-alpha.github.io/OpenWA/messaging.html) |
 | Verify WhatsApp number | `GET /api/sessions/:id/contacts/check/:phoneWithCountryCode` | [Guide →](https://byte-craftsman-alpha.github.io/OpenWA/verification.html) |
 | List participating groups | `GET /api/sessions/:id/groups?limit=50` | [Guide →](https://byte-craftsman-alpha.github.io/OpenWA/verification.html) |
+| Check if number is in a group | `GET /api/sessions/:id/groups/:groupId/members/:phone` | [Guide →](https://byte-craftsman-alpha.github.io/OpenWA/verification.html) |
 | Create signed webhook | `POST /api/sessions/:id/webhooks` | [Guide →](https://byte-craftsman-alpha.github.io/OpenWA/webhooks.html) |
 | Check quota &amp; toggle worker | `GET /api/worker/quota` · `POST /api/worker/power` | [Guide →](https://byte-craftsman-alpha.github.io/OpenWA/quota.html) |
 

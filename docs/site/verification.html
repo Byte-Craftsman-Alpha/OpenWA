@@ -106,12 +106,34 @@ def verify_number(session_id: str, phone: str) -&gt; dict:
       <tr><td><span class="method get">GET</span></td><td><code>/contacts?limit=50</code></td><td>List known individual contacts synced from WhatsApp</td></tr>
       <tr><td><span class="method get">GET</span></td><td><code>/chats?limit=50</code></td><td>List recent DMs, groups, channels, and status chats</td></tr>
       <tr><td><span class="method get">GET</span></td><td><code>/groups?limit=50</code></td><td>List all participating WhatsApp groups with real names &amp; IDs</td></tr>
+      <tr><td><span class="method get">GET</span></td><td><code>/groups/:groupId</code></td><td>Full group details including participant roster &amp; admin roles</td></tr>
+      <tr><td><span class="method get">GET</span></td><td><code>/groups/:groupId/members/:number</code></td><td>Verify if a phone number is in a specific group (phone + LID matched)</td></tr>
     </tbody>
   </table>
 </div>
 
 <div class="code-wrap"><div class="code-header"><span>bash — List Participating Groups</span><button class="copy-btn" type="button">Copy</button></div><pre><code>curl -s -H &quot;X-API-Key: $OPENWA_API_KEY&quot; \
   &quot;https://openwa-gateway-one.vercel.app/api/sessions/$SESSION_ID/groups?limit=20&quot;</code></pre></div>
+
+<h2>Check If a Number Is in a Group</h2>
+<p><span class="method get">GET</span> <code>/api/sessions/:sessionId/groups/:groupId/members/:number</code></p>
+<p>WhatsApp stores some group members under privacy <code>@lid</code> IDs instead of phone numbers. This endpoint automatically resolves the phone's LID via Baileys and matches against both phone numbers and LIDs.</p>
+
+<div class="code-wrap"><div class="code-header"><span>bash — Check Group Membership</span><button class="copy-btn" type="button">Copy</button></div><pre><code>curl -s -H &quot;X-API-Key: $OPENWA_API_KEY&quot; \
+  &quot;https://openwa-gateway-one.vercel.app/api/sessions/$SESSION_ID/groups/120363430040563453@g.us/members/918317023767&quot;</code></pre></div>
+
+<div class="code-wrap"><div class="code-header"><span>json — Sample Group Member Response</span><button class="copy-btn" type="button">Copy</button></div><pre><code>{
+  &quot;groupId&quot;: &quot;120363430040563453@g.us&quot;,
+  &quot;groupName&quot;: &quot;SOCC - Students Organizing &amp; Coordination Committee&quot;,
+  &quot;number&quot;: &quot;918317023767&quot;,
+  &quot;inGroup&quot;: true,
+  &quot;isAdmin&quot;: false,
+  &quot;isSuperAdmin&quot;: false,
+  &quot;participantId&quot;: &quot;918317023767@c.us&quot;,
+  &quot;lid&quot;: &quot;174607650840787@lid&quot;,
+  &quot;matchedBy&quot;: &quot;phone&quot;,
+  &quot;participantsCount&quot;: 42
+}</code></pre></div>
 
 <h2>How Remote Verification Works</h2>
 <div class="mermaid-card">

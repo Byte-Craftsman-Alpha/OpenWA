@@ -769,8 +769,23 @@ async function executeCommand(cmd: CommandRow): Promise<Record<string, unknown>>
       let content: Record<string, unknown>;
       if (mediaType === 'video') content = { video: source, caption, mimetype };
       else if (mediaType === 'audio') content = { audio: source, mimetype: mimetype || 'audio/mp4', ptt: Boolean(p.ptt) };
-      else if (mediaType === 'document')
-        content = { document: source, caption, mimetype: mimetype || 'application/octet-stream', fileName };
+      else if (mediaType === 'document') {
+        let resolvedName = fileName;
+        if (!resolvedName && url) {
+          try {
+            const rawBase = new URL(url).pathname.split('/').pop();
+            if (rawBase) resolvedName = decodeURIComponent(rawBase).replace(/[/\\]/g, '_');
+          } catch {
+            /* keep default */
+          }
+        }
+        content = {
+          document: source,
+          caption,
+          mimetype: mimetype || 'application/octet-stream',
+          fileName: resolvedName || 'file',
+        };
+      }
       else content = { image: source, caption, mimetype };
 
       const sent = await s.sock.sendMessage(to, content as Parameters<WASocket['sendMessage']>[1]);
