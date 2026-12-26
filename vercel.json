@@ -29,6 +29,10 @@
       "maxDuration": 300,
       "includeFiles": "{dist/**,dashboard/dist/**,package.json}"
     },
+    "api/worker-schedule-tick.ts": {
+      "maxDuration": 30,
+      "includeFiles": "{dist/**,package.json}"
+    },
     "api/worker-start.ts": {
       "maxDuration": 30,
       "includeFiles": "{dist/**,package.json}"
@@ -43,6 +47,7 @@
     }
   },
   "rewrites": [
+    { "source": "/api/worker-schedule-tick", "destination": "/api/worker-schedule-tick" },
     { "source": "/api/worker-start", "destination": "/api/worker-start" },
     { "source": "/api/worker-stop", "destination": "/api/worker-stop" },
     { "source": "/api/db-keepalive", "destination": "/api/db-keepalive" },
@@ -81,18 +86,11 @@
     }
   },
   "schedules": {
-    "worker-start-daily": {
-      "schedule": "0 9 * * *",
+    "worker-schedule-tick": {
+      "schedule": "*/15 * * * *",
       "timezone": "Asia/Kolkata",
       "jitter": 15,
-      "path": "/api/worker-start",
-      "requestMethod": "POST"
-    },
-    "worker-stop-daily": {
-      "schedule": "0 21 * * *",
-      "timezone": "Asia/Kolkata",
-      "jitter": 15,
-      "path": "/api/worker-stop",
+      "path": "/api/worker-schedule-tick",
       "requestMethod": "POST"
     },
     "db-keepalive": {

@@ -8,22 +8,27 @@ import {
   NotFoundException,
   Param,
   Post,
+  Put,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { randomUUID } from 'crypto';
-import { IsIn, IsObject, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, Min } from 'class-validator';
 import { RequireRole } from '../auth/decorators/auth.decorators';
 import { ApiKeyRole } from '../auth/entities/api-key.entity';
 import {
+  buildDefaultScheduleConfig,
   buildEmptyQuotaSnapshot,
   type DaemonPowerAction,
   getWorkerQuotaSnapshot,
+  getWorkerSchedule,
   type QueryFn,
   recordPowerEvent,
+  saveWorkerSchedule,
   scaleVercelDaemon,
+  type WorkerScheduleMode,
 } from './daemon-control';
 
 const ALLOWED_COMMAND_TYPES = [
@@ -65,6 +70,48 @@ export class WorkerPowerDto {
   @IsString()
   @IsIn(['start', 'stop'])
   action!: DaemonPowerAction;
+}
+
+export class UpdateWorkerScheduleDto {
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(['off', 'daily', 'weekly', 'date_range'])
+  mode?: WorkerScheduleMode;
+
+  @IsOptional()
+  @IsString()
+  timezone?: string;
+
+  @IsOptional()
+  @IsString()
+  startTime?: string;
+
+  @IsOptional()
+  @IsString()
+  stopTime?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  @Max(6, { each: true })
+  daysOfWeek?: number[];
+
+  @IsOptional()
+  @IsString()
+  rangeStartDate?: string | null;
+
+  @IsOptional()
+  @IsString()
+  rangeEndDate?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  rangeAllDay?: boolean;
 }
 
 function resolveSchema(): string {
@@ -131,7 +178,7 @@ export class WorkerController {
   }
 
   @Get('quota')
-  @ApiOperation({ summary: 'Get live worker daemon state, daily schedule, and monthly Hobby quota breakdown' })
+  @ApiOperation({ summary: 'Get live worker daemon state, active schedule, and monthly Hobby quota breakdown' })
   @ApiResponse({ status: 200, description: 'Worker quota snapshot' })
   async getQuota() {
     if (!this.isPostgres()) {
@@ -139,6 +186,33 @@ export class WorkerController {
     }
     await this.ensureTables();
     return getWorkerQuotaSnapshot(this.queryFn, resolveSchema());
+  }
+
+  @Get('schedule')
+  @ApiOperation({ summary: 'Get the current custom worker auto-ON/OFF schedule' })
+  @ApiResponse({ status: 200, description: 'Current worker schedule configuration' })
+  async getSchedule() {
+    if (!this.isPostgres()) {
+      return buildDefaultScheduleConfig();
+    }
+    await this.ensureTables();
+    return getWorkerSchedule(this.queryFn, resolveSchema());
+  }
+
+  @Put('schedule')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Save custom worker auto-ON/OFF schedule (daily, weekly, date range, or off)' })
+  @ApiResponse({ status: 200, description: 'Updated schedule and recalculated quota snapshot' })
+  async updateSchedule(@Body() dto: UpdateWorkerScheduleDto) {
+    await this.ensureTables();
+    const s = resolveSchema();
+    try {
+      const schedule = await saveWorkerSchedule(this.queryFn, s, dto);
+      const quota = await getWorkerQuotaSnapshot(this.queryFn, s);
+      return { schedule, quota };
+    } catch (err) {
+      throw new BadRequestException(err instanceof Error ? err.message : String(err));
+    }
   }
 
   @Post('power')

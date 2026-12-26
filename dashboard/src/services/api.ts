@@ -2129,6 +2129,20 @@ export interface WorkerPowerEvent {
   createdAt: string;
 }
 
+export type WorkerScheduleMode = 'off' | 'daily' | 'weekly' | 'date_range';
+
+export interface WorkerScheduleInput {
+  enabled?: boolean;
+  mode?: WorkerScheduleMode;
+  timezone?: string;
+  startTime?: string;
+  stopTime?: string;
+  daysOfWeek?: number[];
+  rangeStartDate?: string | null;
+  rangeEndDate?: string | null;
+  rangeAllDay?: boolean;
+}
+
 export interface WorkerQuotaSnapshot {
   dbConfigured: boolean;
   tokenConfigured: boolean;
@@ -2147,10 +2161,18 @@ export interface WorkerQuotaSnapshot {
   monthEndUtc: string;
   schedule: {
     enabled: boolean;
+    mode: WorkerScheduleMode;
     startIst: string;
     stopIst: string;
+    startTime: string;
+    stopTime: string;
+    daysOfWeek: number[];
+    rangeStartDate: string | null;
+    rangeEndDate: string | null;
+    rangeAllDay: boolean;
     timezone: string;
     jitterMinutes: number;
+    updatedAt: string;
   };
   recentEvents: WorkerPowerEvent[];
 }
@@ -2161,5 +2183,10 @@ export const workerApi = {
     request<{ ok: boolean; count: number; action: 'start' | 'stop'; quota: WorkerQuotaSnapshot }>('/worker/power', {
       method: 'POST',
       body: JSON.stringify({ action }),
+    }),
+  updateSchedule: (schedule: WorkerScheduleInput) =>
+    request<{ schedule: WorkerQuotaSnapshot['schedule']; quota: WorkerQuotaSnapshot }>('/worker/schedule', {
+      method: 'PUT',
+      body: JSON.stringify(schedule),
     }),
 };
